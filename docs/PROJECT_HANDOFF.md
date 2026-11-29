@@ -1,8 +1,27 @@
 # AndroidAPM-Server 项目交接
 
-> 当前基线：2026-11-21，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+> 当前基线：2026-11-29，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
 
-## 2026-11-26 全仓深度审查与确证修复（本地已验证，未部署）
+## 2026-11-29 首尔 `94abea0` 线上核验与真机 Strict V3 全链路 E2E 闭环（公网实测已验证）
+
+- **云端版本核验（只读）**：首尔服务器已于 2026-11-29 09:38 部署至 `94abea0`（`/opt/androidapm/current -> releases/94abea0-src`，发布前备份 `androidapm-pre-94abea0-20261129T013528Z.dump`）；PostgreSQL `alembic_version = 20261126_0011`，新覆盖索引 `ix_inbox_scope_status` 与 `ix_symbol_job_tenant_status` 已落库；5 个容器全部健康运行（含 `worker-1` 新版 `9101` 健康检查），Caddy `active`，TLS 证书有效期至 `2026-12-02 18:14:58 UTC`，系统盘 19G/59G（33%），可用内存 2.4 GiB。
+- **真机 Strict V3 E2E 实测**（设备：Xiaomi `22041216UC`，Android 14 / SDK 34，arm64-v8a；目标：首尔 HTTPS `94abea0`）：
+  - **跨 app scope 隔离负例**：先用旧 `com.example.androidapm` scope 的 ingest key（`753ced7df926059b97`）上报 `com.apm.sample.debug`，云端按预期稳定拒绝返回 **HTTP 403**；原 7 天 sample key（`79dcb17b14ff6cfb53`）于 2026-11-29 01:09 UTC 自然到期。
+  - **正式联调凭据签发与上报**：经容器内 `androidapm-admin create-ingest-key` 为 `seoul-staging / com.apm.sample.debug / staging` 签发新 90 天 key（key_id `5f20f5d38cd37c04c1`，明文仅更新于被忽略文件 `.local/SAMPLE-V3-CREDENTIALS.md`），以构建期 `-Papm.endpoint=<首尔>/v1/events -Papm.ingestKey=...` 编译安装 `apm-sample-app` Debug APK 并依次触发网络（200/慢/500）、慢方法、IO/SQLite/IPC/线程池/电量/WebView、手动 Trace、内存快照、ANR 与 Java Crash 后冷重启上传。
+  - **PostgreSQL 落库与隐私不变量核验**（窗口 `2026-11-29T02:01:00Z+`）：共落库 **97 条**事件（52 个 `request_id`、`POST /v1/events` 返回 200），覆盖 **15 个模块 / 29 种事件**（含 `crash/java_crash` 1、`anr/anr_detected` 1、`network_request` 2、`network_error` 1、`launch` 6、`trace` 3、`fps_stats` 16、`memory` 25、`render` 10、`io` 6、`slow_method` 9、`sqlite` 3、`webview` 4、`battery` 4、`gc_monitor` 3、`thread_monitor` 2、`ipc` 1）；全部 `schema_version=3`、`release_identity_quality=OCCURRENCE_BOUND`、`installation_identity_quality=OCCURRENCE_BOUND`、`installation_hmac_key_version=v1`、`app_version=1.0`、`version_code=1`、`variant=debug`；`payload_json` 与 `normalized_json` 中 `installationId`/`installation_id` 明文命中 **0**，97/97 具备 64 位 hex `installation_hmac`。
+  - **公网 HTTPS 全接口闭环核验**：
+    - `GET /v1/query/releases` → 200，自动发现 `1.0`（97 条）；
+    - `GET /v1/query/data-quality` → 200，`sampleCount=97`，`protobuf_envelope_v3=97`，`releaseIdentity/installationIdentity=PRESENT (1.0)`，`lateData=ZERO`，缺失的 `session/device/OS/sdkHealth` 显式返回 `UNAVAILABLE` 及准确 reason；
+    - `GET /v1/query/release-health` → 200，`javaCrashEvents=PRESENT(1)`、`anrEvents=PRESENT(1)`、`nativeCrashEvents=ZERO(0)`、`nativeTombstoneEvents=ZERO(0)`（确认首轮修复生效）、`activeInstallations=1`、`affectedInstallations=1`、`incidentFingerprintCount=2`，`affectedInstallationRatio/crashFreeSessions/anrFreeSessions` 严格返回 `UNAVAILABLE`；
+    - `GET /v1/query/fingerprints` & `/v1/query/issues/{fp}` → 200，聚合出 `JAVA_CRASH` 与 `ANR` 两条独立指纹；
+    - `GET /v1/query/events` → 200（分页与游标正常）；
+    - `GET /v1/query/performance` → 200，**88 / 246** 项数值契约呈 `PRESENT/ZERO`（含 `network.network_request.statusCode` p50=200、`network.network_error.statusCode` p50=500、`launch`/`fps`/`render` 等）；
+    - `GET /v1/query/traces` & `/v1/query/traces/{id}` → 200，完整还原 3-span 手动链路（`sample_trace_flow 243ms` → `child_prepare 121ms` / `child_finish 121ms`）；
+    - `GET /v1/manage/settings` & `/v1/alerts` → 200（`pipeline.pending=19859`、`symbolJobs.disabled=2`，新索引 `0011` 在 PG 正常服务）；
+    - `POST/GET/DELETE /v1/web/session` → 登录 200（`environment=staging`、`role=admin`）、无 `X-Apm-Csrf-Token` 拒 403、带 CSRF 登出 204、登出后 401。
+- **剩余外部待办**：外部 OTLP/SigNoz 导出与通知渠道验收（云端 `export=false`）、正式域名与 31 个主机安全事件处置、自动异地备份与 PITR、生产符号化与 OIDC/SSO、客户端 durable V5 / `session_start`（会话率分母）。
+
+## 2026-11-26 全仓深度审查与确证修复（本地已验证，已于 2026-11-29 部署至首尔）
 
 对后端核心/协议/Worker/OTLP/符号化、API/DB/11 版迁移、Web 控制台与脚本/部署/CI/文档全量审计并完成两轮修复（含全部待审查项按最佳实践落地），补充对应回归：
 
