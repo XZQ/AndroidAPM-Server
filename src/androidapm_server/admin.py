@@ -16,6 +16,12 @@ from androidapm_server.auth import generate_ingest_key
 from androidapm_server.ci_auth import generate_ci_key
 from androidapm_server.config import get_settings
 from androidapm_server.constants import CI_SCOPE_ARTIFACT_WRITE, QUERY_ROLES
+from androidapm_server.db.maintenance import (
+    MAX_DEAD_LETTER_REQUEUE_LIMIT,
+)
+from androidapm_server.db.maintenance import (
+    requeue_dead_letters as requeue_dead_letter_rows,
+)
 from androidapm_server.db.models import (
     AuditLog,
     CiKey,
@@ -65,6 +71,13 @@ def parser() -> argparse.ArgumentParser:
     publish.add_argument("--expires-hours", type=int, default=24)
     publish.add_argument("--rollout-basis-points", type=int, default=10_000)
     publish.add_argument("--created-by", required=True)
+    requeue = subcommands.add_parser("requeue-dead-letters")
+    requeue.add_argument("--tenant-id", required=True)
+    requeue.add_argument("--app-id")
+    requeue.add_argument("--environment")
+    requeue.add_argument("--event-id", action="append", dest="event_ids")
+    requeue.add_argument("--limit", type=int, default=100)
+    requeue.add_argument("--actor", required=True)
     return root
 
 
@@ -303,6 +316,24 @@ async def publish_config(arguments: argparse.Namespace) -> int:
     return revision
 
 
+async def requeue_dead_letters(arguments: argparse.Namespace) -> int:
+    """Requeue unpruned dead-letter inbox rows within an audited scope."""
+    if arguments.limit < 1 or arguments.limit > MAX_DEAD_LETTER_REQUEUE_LIMIT:
+        raise ValueError(f"--limit must be between 1 and {MAX_DEAD_LETTER_REQUEUE_LIMIT}")
+    async with get_session_factory(get_settings())() as session:
+        count = await requeue_dead_letter_rows(
+            session,
+            tenant_id=arguments.tenant_id,
+            actor=f"admin-cli:{arguments.actor.strip()}",
+            app_id=arguments.app_id,
+            environment=arguments.environment,
+            event_ids=arguments.event_ids,
+            limit=arguments.limit,
+        )
+        await session.commit()
+    return count
+
+
 _T = TypeVar("_T")
 
 
@@ -346,6 +377,10 @@ def run() -> None:
     if arguments.command == "publish-config":
         revision = _run_with_engine(publish_config(arguments))
         print(f"Published remote config revision: {revision}")
+        return
+    if arguments.command == "requeue-dead-letters":
+        count = _run_with_engine(requeue_dead_letters(arguments))
+        print(f"Requeued dead-letter events: {count}")
         return
     raise AssertionError(f"Unhandled command: {arguments.command}")
 

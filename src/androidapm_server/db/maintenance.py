@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import and_, delete, exists, func, or_, select, text, tuple_
@@ -29,6 +30,7 @@ LIVE_STATUSES = ("pending", "processing", "awaiting_symbols")
 UNFINISHED_SYMBOL_STATUSES = ("pending", "processing", "symbols_missing")
 CAPACITY_LOCK_ID = 0x41504D494E424F58
 MAINTENANCE_TIMEOUT_SECONDS = 10
+MAX_DEAD_LETTER_REQUEUE_LIMIT = 1_000
 
 
 async def check_inbox_capacity(session: AsyncSession, settings: Settings) -> None:
@@ -175,16 +177,27 @@ async def maintain_once(
             quota_deleted = int(deleted.rowcount)  # type: ignore[attr-defined]
             # Resolved alert episodes and their outbox rows would otherwise grow without
             # bound. Open (unresolved) episodes are never pruned, so active rules keep
-            # their active_instance_id and firing evidence intact.
+            # their active_instance_id and firing evidence intact. Rank per tenant so one
+            # high-volume tenant cannot starve other tenants' expired alert cleanup.
             alert_cutoff = observed - timedelta(days=settings.alert_history_retention_days)
-            expired_alerts = (
-                select(AlertInstance.id, AlertRule.tenant_id)
+            ranked_alerts = (
+                select(
+                    AlertInstance.id.label("id"),
+                    AlertRule.tenant_id.label("tenant_id"),
+                    func.row_number()
+                    .over(partition_by=AlertRule.tenant_id, order_by=AlertInstance.id)
+                    .label("tenant_rank"),
+                )
                 .join(AlertRule, AlertRule.id == AlertInstance.rule_id)
                 .where(
                     AlertInstance.resolved_at.is_not(None),
                     AlertInstance.resolved_at <= alert_cutoff,
                 )
-                .order_by(AlertInstance.id)
+                .subquery()
+            )
+            expired_alerts = (
+                select(ranked_alerts.c.id, ranked_alerts.c.tenant_id)
+                .order_by(ranked_alerts.c.tenant_rank, ranked_alerts.c.id)
                 .limit(settings.retention_batch_size)
             )
             alert_rows = (await session.execute(expired_alerts)).all()
@@ -244,3 +257,89 @@ async def maintain_once(
     RETENTION_EVENTS.labels("alert_history_pruned").inc(len(alert_ids))
     RETENTION_LAST_SUCCESS.set(observed.timestamp())
     return len(rows), quota_deleted
+
+
+async def requeue_dead_letters(
+    session: AsyncSession,
+    *,
+    tenant_id: str,
+    actor: str,
+    app_id: str | None = None,
+    environment: str | None = None,
+    event_ids: Sequence[str] | None = None,
+    limit: int = 100,
+    request_id: str | None = None,
+    now: datetime | None = None,
+) -> int:
+    """Requeue unpruned dead-letter inbox rows within an explicit scope and audit the action."""
+    if not tenant_id.strip():
+        raise ValueError("tenant_id must not be blank")
+    clean_actor = actor.strip()
+    if not clean_actor:
+        raise ValueError("actor must not be blank")
+    if limit < 1 or limit > MAX_DEAD_LETTER_REQUEUE_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_DEAD_LETTER_REQUEUE_LIMIT}")
+    # An explicit event-id list is a targeted replay: never let an empty or
+    # all-blank list silently degrade into a scope-wide requeue. Only None
+    # (argument omitted) means "no event-id filter".
+    normalized_ids: list[str] = []
+    if event_ids is not None:
+        normalized_ids = [item.strip() for item in event_ids]
+        if not normalized_ids or any(not item for item in normalized_ids):
+            raise ValueError("event_ids must contain 1-100 non-blank event ids when provided")
+        if len(normalized_ids) > 100:
+            raise ValueError("event_ids must contain at most 100 event ids")
+    observed = now or datetime.now(UTC)
+
+    conditions = [
+        InboxEvent.tenant_id == tenant_id,
+        InboxEvent.status == "dead_letter",
+        # Pruned dead letters no longer retain raw evidence and cannot be replayed safely.
+        InboxEvent.raw_pruned_at.is_(None),
+    ]
+    if app_id is not None:
+        conditions.append(InboxEvent.app_id == app_id)
+    if environment is not None:
+        conditions.append(InboxEvent.environment == environment)
+    if normalized_ids:
+        conditions.append(InboxEvent.event_id.in_(normalized_ids))
+
+    statement = select(InboxEvent).where(*conditions).order_by(InboxEvent.id).limit(limit)
+    if session.bind is not None and session.bind.dialect.name == "postgresql":
+        statement = statement.with_for_update(skip_locked=True)
+
+    rows = list((await session.scalars(statement)).all())
+    for row in rows:
+        row.status = "pending"
+        row.attempt_count = 0
+        row.next_attempt_at = observed
+        row.lease_owner = None
+        row.lease_expires_at = None
+        row.last_error_code = None
+        row.last_error_message = None
+        row.finalized_at = None
+        if row.export_signal_states_json:
+            # Preserve signals already delivered or intentionally skipped to avoid duplicates.
+            row.export_signal_states_json = {
+                signal: state if state in {"delivered", "skipped"} else "pending"
+                for signal, state in row.export_signal_states_json.items()
+            }
+
+    session.add(
+        AuditLog(
+            tenant_id=tenant_id,
+            actor=clean_actor,
+            action="inbox.dead_letter.requeue",
+            object_type="inbox_batch",
+            result="success",
+            request_id=request_id,
+            details_json={
+                "app_id": app_id,
+                "environment": environment,
+                "requested_limit": limit,
+                "event_id_count": len(normalized_ids),
+                "requeued_count": len(rows),
+            },
+        )
+    )
+    return len(rows)

@@ -103,3 +103,22 @@ def test_public_proxy_hardens_all_responses_and_hides_upstream_server_header() -
     assert "--no-server-header" in dockerfile
     assert "server_header=False" in main
     assert "health/live" in dockerfile
+
+
+def test_github_workflows_pin_actions_to_commit_shas() -> None:
+    import re
+
+    workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+    assert workflows
+    uses_pattern = re.compile(r"^\s*-?\s*uses:\s*([^\s#]+)")
+    sha_pattern = re.compile(r"^[^@]+@[0-9a-f]{40}$")
+    found = 0
+    for workflow in workflows:
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            match = uses_pattern.match(line)
+            if not match:
+                continue
+            found += 1
+            ref = match.group(1)
+            assert sha_pattern.match(ref), f"{workflow.name} has unpinned action: {ref}"
+    assert found >= 4

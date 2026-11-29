@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 
+import { formatDateTime } from "../format";
 import type { MetricResult } from "../types";
 import { MetricTile } from "./Primitives";
 
@@ -47,4 +48,9 @@ it("keeps a missing ratio distinct from a zero ratio", () => {
   );
   expect(screen.getByText("无合格样本")).toBeInTheDocument();
   expect(screen.getByText("—")).toBeInTheDocument();
+});
+
+it("includes an explicit UTC offset label when formatting timestamps", () => {
+  expect(formatDateTime(1_700_000_000_000)).toMatch(/^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2} UTC([+-]\d{1,2}(:\d{2})?)?$/);
+  expect(formatDateTime("not-a-date")).toBe("—");
 });

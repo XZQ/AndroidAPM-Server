@@ -34,7 +34,6 @@ class QueryFact:
     event_id: str
     app_version: str | None
     release_identity_quality: str
-    installation_identity_quality: str
     installation_hmac: str | None
     occurrence_timestamp_ms: int
     received_at: datetime
@@ -464,7 +463,6 @@ def _fact_from_mapping(row: RowMapping) -> QueryFact:
         event_id=cast(str, row["event_id"]),
         app_version=cast(str | None, row["app_version"]),
         release_identity_quality=cast(str, row["release_identity_quality"]),
-        installation_identity_quality="ABSENT",
         installation_hmac=cast(str | None, row["installation_hmac"]),
         installation_hmac_key_version=cast(str | None, row["installation_hmac_key_version"]),
         session_identity_quality=cast(str, row["session_identity_quality"]),
