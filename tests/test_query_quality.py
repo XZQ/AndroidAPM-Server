@@ -26,7 +26,6 @@ def fact(**changes: object) -> QueryFact:
         event_id="sample",
         app_version="new",
         release_identity_quality="OCCURRENCE_BOUND",
-        installation_identity_quality="OCCURRENCE_BOUND",
         installation_hmac="installation-a",
         installation_hmac_key_version="v1",
         occurrence_timestamp_ms=TIME,

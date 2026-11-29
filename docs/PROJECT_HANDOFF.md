@@ -2,6 +2,16 @@
 
 > 当前基线：2026-11-29，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
 
+## 2026-11-29 工程增强收口（dead-letter 审计重放 / 告警清理公平性 / 时区标注 / CI SHA 钉扎）
+
+- **dead-letter 审计重放工具**：在 `db/maintenance.py` 实现事务性有界 `requeue_dead_letters`（单次上限 1,000，PostgreSQL `FOR UPDATE SKIP LOCKED`，拒绝已清理 `raw_pruned_at IS NOT NULL` 的记录，保留 `export_signal_states_json` 中已 `delivered`/`skipped` 信号避免重复导出，同事务落 `inbox.dead_letter.requeue` 审计），并同步暴露 CLI `androidapm-admin requeue-dead-letters` 与仅限 admin + CSRF + 固定 scope 的 `POST /v1/manage/dead-letters/requeue`。
+- **告警历史清理租户公平性**：`db/maintenance.py::maintain_once` 使用 `ROW_NUMBER() OVER (PARTITION BY tenant_id ORDER BY id)` 跨租户轮询裁剪过期已解决告警，避免大租户在单批上限内饿死小租户清理。
+- **前端时间戳时区标注**：`web/src/format.ts::formatDateTime` 统一附加 `UTC` / `UTC±H`（支持半小时偏移与按日期 DST）后缀，同时保持 `TrendChart.tsx` 短时间切片兼容。
+- **CI 供应链 SHA 钉扎**：`.github/workflows/ci.yml` 与 `tls-monitor.yml` 全部 Actions 固定至经 `git ls-remote` 核验的 40 位 commit SHA，并在 `tests/test_deploy_assets.py` 增加防回退守卫。
+- **提交前 review 修复（2026-11-30）**：`requeue_dead_letters` 原将空列表/全空白 `event_ids` 静默当作无过滤，定向重放会退化为整 scope 批量重放（合成数据实证）；现显式列表必须含 1–100 个非空白 id，否则 `ValueError`/422，仅省略参数才表示不过滤；API `eventIds` 加 `min_length=1` 与空白项校验。另删除 `QueryFact.installation_identity_quality` 误导性死字段（聚合判定均走 release quality/HMAC，无消费方）。+5 项回归。
+- **本轮验证（本机）**：Ruff、mypy（63 files）、pytest **618 passed / 1 skipped**（+9 项回归）、15 份文档校验、secret scan、`git diff --check`、前端 ESLint / TypeScript / Vitest **8 suites 35 tests** / Vite 生产构建全部通过。
+- **客户端 `apm-benchmark` 核查**：本机 `AndroidAPM` 仓库内尚有百度网盘生成的 `*_冲突文件_*` 副本，阻塞 `:build-logic:compilePluginsBlocks`；清理客户端冲突文件后即可在已连接真机 Xiaomi `22041216UC` 执行 `:apm-benchmark:verifyReleasePerformanceBudgets`。
+
 ## 2026-11-29 首尔 `94abea0` 线上核验与真机 Strict V3 全链路 E2E 闭环（公网实测已验证）
 
 - **云端版本核验（只读）**：首尔服务器已于 2026-11-29 09:38 部署至 `94abea0`（`/opt/androidapm/current -> releases/94abea0-src`，发布前备份 `androidapm-pre-94abea0-20261129T013528Z.dump`）；PostgreSQL `alembic_version = 20261126_0011`，新覆盖索引 `ix_inbox_scope_status` 与 `ix_symbol_job_tenant_status` 已落库；5 个容器全部健康运行（含 `worker-1` 新版 `9101` 健康检查），Caddy `active`，TLS 证书有效期至 `2026-12-02 18:14:58 UTC`，系统盘 19G/59G（33%），可用内存 2.4 GiB。

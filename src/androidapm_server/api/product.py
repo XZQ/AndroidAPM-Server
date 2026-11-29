@@ -34,6 +34,10 @@ from androidapm_server.auth_budget import HASH_VERIFIER
 from androidapm_server.ci_auth import generate_ci_key
 from androidapm_server.config import Settings, get_settings
 from androidapm_server.constants import MAX_IDENTIFIER_BYTES
+from androidapm_server.db.maintenance import (
+    MAX_DEAD_LETTER_REQUEUE_LIMIT,
+    requeue_dead_letters,
+)
 from androidapm_server.db.models import (
     AlertDelivery,
     AlertInstance,
@@ -873,3 +877,44 @@ async def list_audit(
             for row in rows
         ]
     }
+
+
+class DeadLetterRequeueInput(QueryModel):
+    """Scoped admin request to requeue unpruned dead-letter inbox events."""
+
+    limit: int = Field(default=100, ge=1, le=MAX_DEAD_LETTER_REQUEUE_LIMIT)
+    event_ids: list[str] | None = Field(
+        default=None, alias="eventIds", min_length=1, max_length=100
+    )
+
+    @field_validator("event_ids")
+    @classmethod
+    def non_blank_event_ids(cls, value: list[str] | None) -> list[str] | None:
+        """A targeted replay must name real events; blank ids are rejected, not dropped."""
+        if value is not None and any(not item.strip() for item in value):
+            raise ValueError("eventIds must not contain blank entries")
+        return value
+
+
+@router.post("/v1/manage/dead-letters/requeue")
+async def requeue_scoped_dead_letters(
+    input: DeadLetterRequeueInput,
+    request: Request,
+    response: Response,
+    session: Session,
+    settings: Configuration,
+) -> dict[str, int]:
+    """Requeue unpruned dead-letter events strictly within the admin credential scope."""
+    principal = await _principal(request, response, session, settings, admin=True)
+    count = await requeue_dead_letters(
+        session,
+        tenant_id=principal.tenant_id,
+        actor=f"query-key:{principal.key_id}",
+        app_id=principal.app_id,
+        environment=principal.environment,
+        event_ids=input.event_ids,
+        limit=input.limit,
+        request_id=getattr(request.state, "request_id", None),
+    )
+    await session.commit()
+    return {"requeuedCount": count}

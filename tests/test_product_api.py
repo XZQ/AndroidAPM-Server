@@ -915,3 +915,68 @@ async def test_outbox_crashed_final_attempt_is_not_sent_again(
         assert row.lease_owner == ("crashed-final-owner" if live_lease else None)
         if not live_lease:
             assert row.last_error == "RETRY_EXHAUSTED"
+
+
+async def test_dead_letter_requeue_endpoint_enforces_admin_scope_and_audits(
+    product: Any,
+) -> None:
+    client, factory, keys, _ = product
+    await emit(factory, module="crash", name="java_crash", values=[{"stackTrace": "at a.B(C:1)"}])
+    async with factory() as session:
+        await session.execute(
+            update(InboxEvent).values(
+                status="dead_letter",
+                attempt_count=4,
+                last_error_code="otlp_timeout",
+                export_signal_states_json={"logs": "delivered", "metrics": "failed"},
+            )
+        )
+        await session.commit()
+
+    forbidden = await client.post(
+        "/v1/manage/dead-letters/requeue",
+        json={"limit": 10},
+        headers=auth(keys, "investigator"),
+    )
+    assert forbidden.status_code == 403
+
+    response = await client.post(
+        "/v1/manage/dead-letters/requeue",
+        json={"limit": 10},
+        headers=auth(keys, "admin"),
+    )
+    assert response.status_code == 200
+    assert response.json() == {"requeuedCount": 1}
+
+    async with factory() as session:
+        row = await session.scalar(select(InboxEvent))
+    assert row is not None
+    assert row.status == "pending"
+    assert row.attempt_count == 0
+    assert row.export_signal_states_json == {"logs": "delivered", "metrics": "pending"}
+
+    audit = (await client.get("/v1/manage/audit", headers=auth(keys, "admin"))).json()["items"]
+    assert any(item["action"] == "inbox.dead_letter.requeue" for item in audit)
+
+
+async def test_dead_letter_requeue_rejects_empty_or_blank_event_ids(product: Any) -> None:
+    """A targeted replay request with degenerate eventIds must 422, not requeue the whole scope."""
+    client, factory, keys, _ = product
+    await emit(factory, module="crash", name="java_crash", values=[{"stackTrace": "at a.B(C:1)"}])
+    async with factory() as session:
+        await session.execute(update(InboxEvent).values(status="dead_letter", attempt_count=4))
+        await session.commit()
+
+    for body in ({"eventIds": []}, {"eventIds": ["   "]}, {"eventIds": ["real-id", " "]}):
+        response = await client.post(
+            "/v1/manage/dead-letters/requeue",
+            json=body,
+            headers=auth(keys, "admin"),
+        )
+        assert response.status_code == 422, body
+
+    async with factory() as session:
+        row = await session.scalar(select(InboxEvent))
+    assert row is not None
+    assert row.status == "dead_letter"
+    assert row.attempt_count == 4

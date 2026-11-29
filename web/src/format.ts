@@ -79,10 +79,22 @@ export function formatPercent(value: number | null): string {
   return PERCENT_FORMAT.format(value);
 }
 
+function formatTimezoneOffset(date: Date): string {
+  const offsetMinutes = -date.getTimezoneOffset();
+  if (offsetMinutes === 0) return "UTC";
+  const sign = offsetMinutes > 0 ? "+" : "-";
+  const absMinutes = Math.abs(offsetMinutes);
+  const hours = Math.floor(absMinutes / 60);
+  const minutes = absMinutes % 60;
+  return minutes === 0
+    ? `UTC${sign}${hours}`
+    : `UTC${sign}${hours}:${String(minutes).padStart(2, "0")}`;
+}
+
 export function formatDateTime(value: number | string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return DATE_TIME_FORMAT.format(date);
+  return `${DATE_TIME_FORMAT.format(date)} ${formatTimezoneOffset(date)}`;
 }
 
 export function shortId(value: string | null, edge = 8): string {
