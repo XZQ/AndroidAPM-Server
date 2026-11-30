@@ -10,6 +10,7 @@
 - **CI 供应链 SHA 钉扎**：`.github/workflows/ci.yml` 与 `tls-monitor.yml` 全部 Actions 固定至经 `git ls-remote` 核验的 40 位 commit SHA，并在 `tests/test_deploy_assets.py` 增加防回退守卫。
 - **提交前 review 修复（2026-11-30）**：`requeue_dead_letters` 原将空列表/全空白 `event_ids` 静默当作无过滤，定向重放会退化为整 scope 批量重放（合成数据实证）；现显式列表必须含 1–100 个非空白 id，否则 `ValueError`/422，仅省略参数才表示不过滤；API `eventIds` 加 `min_length=1` 与空白项校验。另删除 `QueryFact.installation_identity_quality` 误导性死字段（聚合判定均走 release quality/HMAC，无消费方）。+5 项回归。
 - **本轮验证（本机）**：Ruff、mypy（63 files）、pytest **618 passed / 1 skipped**（+9 项回归）、15 份文档校验、secret scan、`git diff --check`、前端 ESLint / TypeScript / Vitest **8 suites 35 tests** / Vite 生产构建全部通过。
+- **远端 CI 核验（2026-11-30）**：以上改动以 `447bdc3` 提交推送后，GitHub Actions run **46325792352** 整体 **success**、全部步骤绿：钉扎 SHA 的 4 个 Actions 正常执行；Web verification（pnpm 环境四门禁）、Static verification、PostgreSQL 迁移往返（upgrade → downgrade base → upgrade）、Tests and coverage（含本机跳过的 **7 项 PostgreSQL 集成测试**，dead-letter 重放 `FOR UPDATE SKIP LOCKED` 与租约 fencing 在真 PG 补验通过）、容器资产校验均通过。本轮改动**尚未部署**，首尔线上仍为 `94abea0`。
 - **客户端 `apm-benchmark` 核查**：本机 `AndroidAPM` 仓库内尚有百度网盘生成的 `*_冲突文件_*` 副本，阻塞 `:build-logic:compilePluginsBlocks`；清理客户端冲突文件后即可在已连接真机 Xiaomi `22041216UC` 执行 `:apm-benchmark:verifyReleasePerformanceBudgets`。
 
 ## 2026-11-29 首尔 `94abea0` 线上核验与真机 Strict V3 全链路 E2E 闭环（公网实测已验证）
