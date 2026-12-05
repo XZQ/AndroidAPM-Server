@@ -152,6 +152,11 @@ def _validate_key_independence(
             seen[secret] = label
 
 
+def export_enabled(values: dict[str, str]) -> bool:
+    """Export defaults to on; an explicitly disabled export never contacts the OTLP endpoint."""
+    return values.get("APM_EXPORT_ENABLED", "true").strip().lower() != "false"
+
+
 def _validate_infrastructure(values: dict[str, str], failures: list[str]) -> None:
     """Reject default database passwords, local endpoints and example domains."""
     password = values.get("POSTGRES_PASSWORD", "")
@@ -169,8 +174,12 @@ def _validate_infrastructure(values: dict[str, str], failures: list[str]) -> Non
     domain = values.get("APM_DOMAIN", "").strip()
     if is_placeholder(domain) or not _is_public_host(domain):
         failures.append("APM_DOMAIN: missing or example-only")
+    # The OTLP endpoint is only contacted while export is enabled; a deployment that
+    # keeps telemetry in the inbox (APM_EXPORT_ENABLED=false) may leave it unconfigured.
     endpoint = values.get("APM_OTLP_LOGS_ENDPOINT", "")
-    if not endpoint.startswith("https://") or is_placeholder(endpoint):
+    if export_enabled(values) and (
+        not endpoint.startswith("https://") or is_placeholder(endpoint)
+    ):
         failures.append("APM_OTLP_LOGS_ENDPOINT: must be an external HTTPS OTLP endpoint")
 
 

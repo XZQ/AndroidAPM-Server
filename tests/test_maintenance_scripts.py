@@ -63,6 +63,24 @@ def test_public_staging_deployment_needs_the_same_strong_configuration() -> None
         assert any("APM_ENVIRONMENT" in failure for failure in config.validate(values)), label
 
 
+def test_otlp_endpoint_is_only_required_while_export_is_enabled() -> None:
+    """A loopback placeholder is harmless when telemetry never leaves the inbox."""
+    config = load("check_production_config")
+    disabled = valid_configuration()
+    disabled["APM_EXPORT_ENABLED"] = "false"
+    disabled["APM_OTLP_LOGS_ENDPOINT"] = "http://127.0.0.1:4318/v1/logs"
+    assert config.validate(disabled) == []
+    for export_value in ("true", "", "yes"):
+        enabled = valid_configuration()
+        enabled["APM_EXPORT_ENABLED"] = export_value
+        enabled["APM_OTLP_LOGS_ENDPOINT"] = "http://127.0.0.1:4318/v1/logs"
+        assert any("APM_OTLP_LOGS_ENDPOINT" in failure for failure in config.validate(enabled))
+    unset = valid_configuration()
+    del unset["APM_EXPORT_ENABLED"]
+    unset["APM_OTLP_LOGS_ENDPOINT"] = "http://127.0.0.1:4318/v1/logs"
+    assert any("APM_OTLP_LOGS_ENDPOINT" in failure for failure in config.validate(unset))
+
+
 def test_runtime_and_predeploy_gates_agree_on_external_environments() -> None:
     """config.py and the standalone script must list the same externally reachable labels."""
     from androidapm_server.constants import EXTERNAL_ENVIRONMENTS
