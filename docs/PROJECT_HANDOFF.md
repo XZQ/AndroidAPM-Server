@@ -1,6 +1,6 @@
 # AndroidAPM-Server 项目交接
 
-> 当前基线：2026-12-03，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+> 当前基线：2026-12-05，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
 
 ## 2026-12-03 全仓审计修复轮（损坏 / 不一致 / 低效 / 残留四类收敛）
 
@@ -50,6 +50,8 @@
 迁移链与 ORM 零 schema 漂移（alembic `compare_metadata` DIFF_COUNT=0）；性能目录无重复 id；测试无 xfail/空断言，仅 NDK 与 PostgreSQL 两个合理 opt-in skip；CSS 无死类（`state-*`/`trust-*`/`mark-*` 为模板动态生成，`active` 由 NavLink 注入）；`hypothesis`/`sortedcontainers` 是 venv 残留包、仓库零引用；`docs/01`、`docs/04` 旧表格已有文首历史声明覆盖；`docs/00`/`05`/清单的「session 不可计算」是以客户端能力为条件的准确表述（服务端会话率已实现，SDK 未上报 `session_start`）；告警空窗口不自动恢复是有意 fail-closed（窗口有事件但零事故已能正常恢复），不改。
 
 **本轮验证（本机）**：`uv sync --all-groups --frozen`、Ruff、mypy（**65 files**，新增 `timeutil`/`tokens`）、pytest **625 passed / 1 skipped**（较 618 基线 +7 项回归：CLI requeue、手动评估隔离、审计留存、私钥最小权限、staging 部署前强校验、运行时与脚本对外标签集合一致、运行时拒绝弱会话）、文档校验 **16 篇**、secret scan、`git diff --check`、前端 ESLint / TypeScript / Vitest **8 suites 35 tests** / Vite 生产构建（323.63 kB）全部通过。本机无 Docker，容器构建与 production overlay `compose config` 由 CI 覆盖；PostgreSQL 集成测试仍需 `APM_TEST_POSTGRES_URL`（CI 提供）。
+
+**远端 CI 核验（2026-12-05）**：`328356f` 推送后 GitHub Actions **CI run #45** 整体 **success**（3m11s）。该 run 覆盖本机无法执行的两项：7 项 PostgreSQL 集成测试（`mark_failed` 分组 UPDATE、`_execute_bounded` 包裹的读取、审计留存 SQL 在真 PG 上验证）与 compose 基础/生产 overlay `config` + 镜像构建；钉扎 SHA 的 Actions 正常执行。仓库 HEAD、远端分支与 `git ls-remote` 均为 `328356f`。
 
 **仍待外部决策/验收（本轮未静默改）**：审计最短留存的合规取值、`FORWARDED_ALLOW_IPS` 的实际代理网段、私钥迁移 KMS/HSM、PostgreSQL RLS 与管理/ingest 网络入口隔离（均需独立迁移与 ADR，列于云端待建设清单）、云端 pending 口径重测；以及既有外部待办（外部 OTLP/SigNoz 导出与通知渠道、正式域名与主机安全事件、自动异地备份与 PITR、生产符号化与 OIDC/SSO、客户端 durable V5 / `session_start`、设备矩阵与 72h soak）。
 
