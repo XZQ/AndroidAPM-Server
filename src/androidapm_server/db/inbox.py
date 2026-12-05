@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from pydantic import ValidationError
@@ -199,24 +199,10 @@ def _prepare_unique_events(
                 False,
                 index,
             )
-        item = PreparedEvent(
-            event=item.event,
-            payload=item.payload,
+        item = replace(
+            item,
             payload_hash=hashlib.sha256(serialized).hexdigest(),
             payload_size_bytes=len(serialized),
-            app_version=item.app_version,
-            app_build=item.app_build,
-            version_code=item.version_code,
-            variant=item.variant,
-            release_quality=item.release_quality,
-            installation_quality=item.installation_quality,
-            installation_hmac=item.installation_hmac,
-            installation_hmac_key_version=item.installation_hmac_key_version,
-            installation_plaintext=item.installation_plaintext,
-            session_hmac=item.session_hmac,
-            session_hmac_key_version=item.session_hmac_key_version,
-            session_plaintext=item.session_plaintext,
-            normalization=item.normalization,
         )
         previous = prepared.get(event.event_id)
         if previous is not None and previous.conflict_signature != item.conflict_signature:

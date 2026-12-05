@@ -11,6 +11,7 @@ from functools import lru_cache
 from typing import TypeVar
 
 from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from androidapm_server.errors import ApiError
 
@@ -36,6 +37,14 @@ def _busy() -> ApiError:
         True,
         headers={"Retry-After": "1"},
     )
+
+
+async def verify_dummy_secret(secret: str) -> None:
+    """Spend one verification for an unknown key id so timing does not reveal existence."""
+    try:
+        await HASH_VERIFIER.verify(SHARED_PASSWORD_HASHER.verify, dummy_argon2_hash(), secret)
+    except (InvalidHashError, VerificationError, VerifyMismatchError):
+        pass
 
 
 class AuthAttemptBudget:

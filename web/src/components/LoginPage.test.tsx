@@ -12,6 +12,7 @@ it("does not persist the long-lived query credential in browser storage", async 
         scope: { tenantId: "local", appId: "com.example", environment: "production" },
         role: "investigator",
         expiresAtMs: Date.now() + 3_600_000,
+        environment: "production",
       }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     ),

@@ -12,6 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from androidapm_server.constants import (
     EXPORT_FINALIZE_MARGIN_SECONDS,
+    EXTERNAL_ENVIRONMENTS,
     SYMBOLIZER_FINALIZE_MARGIN_SECONDS,
 )
 
@@ -95,6 +96,7 @@ class Settings(BaseSettings):
     notification_channels_json: SecretStr = SecretStr("{}")
     notification_max_attempts: int = Field(default=5, ge=1, le=20)
     alert_history_retention_days: int = Field(default=90, ge=1, le=3_650)
+    audit_retention_days: int = Field(default=365, ge=30, le=3_650)
 
     @field_validator("remote_config_signing_private_key_b64", mode="before")
     @classmethod
@@ -131,19 +133,26 @@ class Settings(BaseSettings):
             >= self.worker_lease_seconds
         ):
             raise ValueError("OTLP timeout must be shorter than the worker lease by over 5 seconds")
-        if self.environment.lower() == "production":
+        # A publicly reachable staging instance faces the same clients as production, so
+        # the runtime validator and the pre-deployment gate apply identical requirements.
+        if self.environment.lower() in EXTERNAL_ENVIRONMENTS:
             if not self.web_session_cookie_secure:
-                raise ValueError("production Web sessions require secure cookies")
+                raise ValueError(
+                    "externally reachable deployments require secure Web session cookies"
+                )
             try:
                 web_session_key = base64.b64decode(
                     self.web_session_hmac_key_b64.get_secret_value(),
                     validate=True,
                 )
             except (ValueError, binascii.Error) as error:
-                raise ValueError("production Web session signing key is invalid") from error
+                raise ValueError(
+                    "externally reachable deployments need a valid Web session signing key"
+                ) from error
             if len(web_session_key) < 32:
                 raise ValueError(
-                    "production Web session signing key must contain at least 32 bytes"
+                    "externally reachable deployments need a Web session signing key "
+                    "with at least 32 bytes"
                 )
         return self
 

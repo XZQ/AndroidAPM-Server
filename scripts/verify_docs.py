@@ -25,10 +25,11 @@ REQUIRED_DOCS = (
     "12-统计契约与口径.md",
     "13-云端运行环境.md",
     "云端待建设清单.md",
+    "PROJECT_HANDOFF.md",
 )
 MARKDOWN_LINK = re.compile(r"\[[^]]+]\(([^)]+)\)")
 IGNORED_MARKDOWN_DIRS = frozenset(
-    {".git", ".local", ".venv", ".workbuddy", "node_modules"}
+    {".git", ".local", ".venv", ".workbuddy", ".workbuddy-ai", "node_modules"}
 )
 # Additive server-side occurrence fields are intentionally absent from older SDKs.
 # No existing field, scalar type, number or repetition may change.

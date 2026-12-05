@@ -40,9 +40,9 @@ export function QualityPage() {
       <div className="quality-grid">
         <QualityCard icon={<ShieldCheck />} title="发生时版本身份" metric={quality.releaseIdentity} />
         <QualityCard icon={<ShieldCheck />} title="安装身份" metric={quality.installationIdentity} />
-        {quality.sessionIdentity && <QualityCard icon={<ShieldCheck />} title="会话身份" metric={quality.sessionIdentity} />}
-        {quality.deviceModelCoverage && <QualityCard icon={<ShieldCheck />} title="标准设备型号" metric={quality.deviceModelCoverage} />}
-        {quality.osVersionCoverage && <QualityCard icon={<ShieldCheck />} title="标准 OS 版本" metric={quality.osVersionCoverage} />}
+        <QualityCard icon={<ShieldCheck />} title="会话身份" metric={quality.sessionIdentity} />
+        <QualityCard icon={<ShieldCheck />} title="标准设备型号" metric={quality.deviceModelCoverage} />
+        <QualityCard icon={<ShieldCheck />} title="标准 OS 版本" metric={quality.osVersionCoverage} />
         <QualityCard icon={<RadioTower />} title="SDK 自健康" metric={quality.sdkHealth} />
         <QualityCard icon={<TimerReset />} title="迟到数据" metric={quality.lateData} />
       </div>
@@ -78,9 +78,9 @@ function latestAsOf(quality: DataQuality): string {
     quality.installationIdentity.asOfMs,
     quality.sdkHealth.asOfMs,
     quality.lateData.asOfMs,
-    quality.sessionIdentity?.asOfMs,
-    quality.deviceModelCoverage?.asOfMs,
-    quality.osVersionCoverage?.asOfMs,
-  ].filter((value): value is number => value !== undefined);
+    quality.sessionIdentity.asOfMs,
+    quality.deviceModelCoverage.asOfMs,
+    quality.osVersionCoverage.asOfMs,
+  ];
   return formatDateTime(Math.max(...timestamps));
 }

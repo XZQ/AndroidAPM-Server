@@ -33,7 +33,7 @@ function setup(page: string, role = "admin", extra?: (path: string, init?: Reque
       posts.push({ path, body, csrf: new Headers(init.headers).get("X-Apm-Csrf-Token") });
       return json(path === "/v1/manage/keys" ? { id: "new-key", secret: "apmq1_ephemeral-secret" } : path === "/v1/manage/configs" ? { revision: 2 } : {});
     }
-    if (path === "/v1/web/session") return json({ requestId: "session", scope, role, expiresAtMs: Date.now() + 60000, ...(runtimeEnvironment === undefined ? {} : { environment: runtimeEnvironment }) });
+    if (path === "/v1/web/session") return json({ requestId: "session", scope, role, expiresAtMs: Date.now() + 60000, environment: runtimeEnvironment ?? "" });
     if (path.startsWith("/v1/query/performance?")) return json(performance);
     if (path === "/v1/alerts") return json(alerts);
     if (path === "/v1/manage/settings") return json(settings);
@@ -62,7 +62,7 @@ it("keeps the synthetic-preview warning when the runtime is local", async () => 
 });
 
 it("marks an unknown runtime environment instead of claiming a real deployment", async () => {
-  setup("performance", "viewer"); // older backend: no environment field
+  setup("performance", "viewer"); // blank/invalid label must stay unknown
   await screen.findByRole("heading", { name: "性能分析" });
   expect(screen.getByText(/部署环境未知/)).toBeInTheDocument();
   expect(screen.queryByText(/已连接 .* 服务/)).not.toBeInTheDocument();

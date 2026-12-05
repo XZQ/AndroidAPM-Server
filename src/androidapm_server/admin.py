@@ -320,7 +320,7 @@ async def requeue_dead_letters(arguments: argparse.Namespace) -> int:
     """Requeue unpruned dead-letter inbox rows within an audited scope."""
     if arguments.limit < 1 or arguments.limit > MAX_DEAD_LETTER_REQUEUE_LIMIT:
         raise ValueError(f"--limit must be between 1 and {MAX_DEAD_LETTER_REQUEUE_LIMIT}")
-    async with get_session_factory(get_settings())() as session:
+    async with get_session_factory()() as session:
         count = await requeue_dead_letter_rows(
             session,
             tenant_id=arguments.tenant_id,

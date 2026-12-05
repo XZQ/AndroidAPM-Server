@@ -5,9 +5,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from androidapm_server.api.middleware import no_store
 from androidapm_server.api.query import (
     _audit,
-    _no_store,
     _optional_identifier,
     _reject_scope_parameters,
     _validate_limit,
@@ -75,7 +75,7 @@ async def get_traces(
         )
     )
     await session.commit()
-    _no_store(response)
+    no_store(response)
     return result
 
 
@@ -123,10 +123,6 @@ async def get_trace_detail(
         )
         await session.commit()
         raise ApiError(404, "trace_not_found", "Trace is not visible in this scope and window")
-    if len(spans) > MAX_TRACE_DETAIL_SPANS:
-        raise ApiError(
-            422, "trace_span_limit", "Reduce the window; trace detail exceeds the span limit"
-        )
     session.add(
         _audit(
             principal,
@@ -144,7 +140,7 @@ async def get_trace_detail(
         )
     )
     await session.commit()
-    _no_store(response)
+    no_store(response)
     summary = summarize_trace(canonical, spans)
     return TraceDetailResponse(
         request_id=request.state.request_id,

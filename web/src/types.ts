@@ -24,9 +24,8 @@ export interface WebSession {
   scope: QueryScope;
   role: "viewer" | "investigator" | "admin";
   expiresAtMs: number;
-  // Runtime APM_ENVIRONMENT from the server. Optional for older backends; browsers
-  // must not guess a deployment label when it is absent.
-  environment?: string;
+  // Runtime APM_ENVIRONMENT from the server; a UI evidence label, never an authorization input.
+  environment: string;
 }
 
 export interface MetricResult {
@@ -43,8 +42,8 @@ export interface MetricResult {
 
 export interface ReleaseMetrics {
   javaCrashEvents: MetricResult;
-  nativeCrashEvents?: MetricResult;
-  nativeTombstoneEvents?: MetricResult;
+  nativeCrashEvents: MetricResult;
+  nativeTombstoneEvents: MetricResult;
   anrEvents: MetricResult;
   affectedInstallations: MetricResult;
   activeInstallations: MetricResult;
@@ -75,8 +74,8 @@ export interface ReleaseHealth {
   baselineRelease: ReleaseSlice;
   comparison: {
     javaCrashEventDelta: number | null;
-    nativeCrashEventDelta?: number | null;
-    nativeTombstoneEventDelta?: number | null;
+    nativeCrashEventDelta: number | null;
+    nativeTombstoneEventDelta: number | null;
     anrEventDelta: number | null;
     affectedInstallationDelta: number | null;
     affectedInstallationRatioDelta: number | null;
@@ -88,12 +87,12 @@ export interface ReleaseTrendPoint {
   bucketStartMs: number;
   bucketEndMs: number;
   newJavaCrashEvents: number | null;
-  newNativeCrashEvents?: number | null;
-  newNativeTombstoneEvents?: number | null;
+  newNativeCrashEvents: number | null;
+  newNativeTombstoneEvents: number | null;
   newAnrEvents: number | null;
   baselineJavaCrashEvents: number | null;
-  baselineNativeCrashEvents?: number | null;
-  baselineNativeTombstoneEvents?: number | null;
+  baselineNativeCrashEvents: number | null;
+  baselineNativeTombstoneEvents: number | null;
   baselineAnrEvents: number | null;
   newState: QueryState;
   baselineState: QueryState;
@@ -116,7 +115,7 @@ export interface Fingerprints {
   state: QueryState;
   sampleCount: number;
   fingerprintCoverage: number | null;
-  installationReason?: string | null;
+  installationReason: string | null;
   items: FingerprintItem[];
 }
 
@@ -143,7 +142,7 @@ export interface IssueDistribution {
   state: QueryState;
   reason: string | null;
   items: IssueDistributionItem[];
-  coverage?: {
+  coverage: {
     totalEventCount: number;
     availableEventCount: number;
     missingEventCount: number;
@@ -190,9 +189,9 @@ export interface DataQuality {
   inboxStatusCounts: Record<string, number>;
   releaseIdentity: MetricResult;
   installationIdentity: MetricResult;
-  sessionIdentity?: MetricResult;
-  deviceModelCoverage?: MetricResult;
-  osVersionCoverage?: MetricResult;
+  sessionIdentity: MetricResult;
+  deviceModelCoverage: MetricResult;
+  osVersionCoverage: MetricResult;
   sdkHealth: MetricResult;
   lateData: MetricResult;
 }
@@ -217,9 +216,9 @@ export interface EventSummary {
   releaseIdentityQuality: string;
   installationIdentityQuality: string;
   installationHmac: string | null;
-  sessionIdentityQuality?: string;
-  deviceModel?: string | null;
-  osVersion?: string | null;
+  sessionIdentityQuality: string;
+  deviceModel: string | null;
+  osVersion: string | null;
   occurrenceTimestampMs: number;
   collectionTimestampMs: number | null;
   receivedAt: string;
@@ -242,7 +241,7 @@ export interface EventPage {
 }
 
 export interface EventMetadata {
-  rawAvailable?: boolean;
+  rawAvailable: boolean;
   requestId: string;
   scope: QueryScope;
   event: EventSummary;
@@ -266,8 +265,8 @@ export interface ReleaseEvidence {
   releaseState: string;
   baselineState: string | null;
   javaCrashEvents: number | null;
-  nativeCrashEvents?: number | null;
-  nativeTombstoneEvents?: number | null;
+  nativeCrashEvents: number | null;
+  nativeTombstoneEvents: number | null;
   anrEvents: number | null;
   affectedInstallations: number | null;
   activeInstallations: number | null;

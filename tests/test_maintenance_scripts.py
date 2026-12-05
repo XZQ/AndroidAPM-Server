@@ -10,6 +10,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from pydantic import ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -46,6 +47,60 @@ def valid_configuration() -> dict[str, str]:
 def test_complete_production_configuration_passes() -> None:
     config = load("check_production_config")
     assert config.validate(valid_configuration()) == []
+
+
+def test_public_staging_deployment_needs_the_same_strong_configuration() -> None:
+    """A publicly reachable staging label must not bypass Secure cookies or real keys."""
+    config = load("check_production_config")
+    staging = valid_configuration()
+    staging["APM_ENVIRONMENT"] = "staging"
+    assert config.validate(staging) == []
+    staging["APM_WEB_SESSION_COOKIE_SECURE"] = "false"
+    assert any("COOKIE_SECURE" in failure for failure in config.validate(staging))
+    for label in ("local", "test", "development", ""):
+        values = valid_configuration()
+        values["APM_ENVIRONMENT"] = label
+        assert any("APM_ENVIRONMENT" in failure for failure in config.validate(values)), label
+
+
+def test_runtime_and_predeploy_gates_agree_on_external_environments() -> None:
+    """config.py and the standalone script must list the same externally reachable labels."""
+    from androidapm_server.constants import EXTERNAL_ENVIRONMENTS
+
+    config = load("check_production_config")
+    assert set(config.EXTERNAL_ENVIRONMENTS) == set(EXTERNAL_ENVIRONMENTS)
+
+
+def test_runtime_rejects_weak_web_sessions_for_every_external_environment() -> None:
+    """The runtime validator must agree with the pre-deployment gate for staging too."""
+    from androidapm_server.config import Settings
+
+    weak_key = base64.b64encode(b"short").decode("ascii")
+    for label in ("production", "staging"):
+        with pytest.raises(ValidationError, match="secure Web session cookies"):
+            Settings(
+                _env_file=None,
+                environment=label,
+                web_session_hmac_key_b64=SESSION_KEY_B64,
+                web_session_cookie_secure=False,
+            )
+        with pytest.raises(ValidationError, match="at least 32 bytes"):
+            Settings(
+                _env_file=None,
+                environment=label,
+                web_session_hmac_key_b64=weak_key,
+                web_session_cookie_secure=True,
+            )
+        strong = Settings(
+            _env_file=None,
+            environment=label,
+            web_session_hmac_key_b64=SESSION_KEY_B64,
+            web_session_cookie_secure=True,
+        )
+        assert strong.web_session_cookie_secure is True
+    for label in ("local", "test", "development"):
+        relaxed = Settings(_env_file=None, environment=label, web_session_cookie_secure=False)
+        assert relaxed.web_session_cookie_secure is False
 
 
 def test_example_env_file_is_rejected_without_printing_values() -> None:

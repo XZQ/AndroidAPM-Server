@@ -119,13 +119,19 @@ def decode_envelope_v2(
 
 def stable_batch_id(event_ids: list[str]) -> str:
     """Recompute the client batch identity using fixed length delimiters."""
+    digest = _batch_id_digest(event_ids, SCHEMA_VERSION_V2)
+    return V2_BATCH_ID_PREFIX + digest[:V2_BATCH_ID_HASH_BYTES].hex()
+
+
+def _batch_id_digest(event_ids: list[str], schema_version: str) -> bytes:
+    """Hash the schema byte plus ordered length-delimited event IDs for any envelope version."""
     digest = hashlib.sha256()
-    digest.update(bytes((int(SCHEMA_VERSION_V2),)))
+    digest.update(bytes((int(schema_version),)))
     for event_id in event_ids:
         identity = event_id.encode("utf-8")
         digest.update(len(identity).to_bytes(4, byteorder="big", signed=False))
         digest.update(identity)
-    return V2_BATCH_ID_PREFIX + digest.digest()[:V2_BATCH_ID_HASH_BYTES].hex()
+    return digest.digest()
 
 
 def _to_event(

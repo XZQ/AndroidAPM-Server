@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 from dataclasses import dataclass
+from functools import lru_cache
 
 from androidapm_server.constants import INSTALLATION_HMAC_DOMAIN
 
@@ -72,3 +73,9 @@ class InstallationHmacKeyRing:
             )
         )
         return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+@lru_cache(maxsize=8)
+def load_key_ring(keys_json: str, active_version: str) -> InstallationHmacKeyRing:
+    """Parse one key ring per distinct configuration instead of once per ingest request."""
+    return InstallationHmacKeyRing.parse(keys_json, active_version)

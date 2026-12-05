@@ -15,7 +15,13 @@ from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from androidapm_server.config import get_settings
-from androidapm_server.constants import INBOX_STATUS_PROCESSING
+from androidapm_server.constants import (
+    INBOX_STATUS_PROCESSING,
+    SIGNAL_STATE_DELIVERED,
+    SIGNAL_STATE_FAILED,
+    SIGNAL_STATE_NOT_APPLICABLE,
+    SIGNAL_STATE_PENDING,
+)
 from androidapm_server.db.leases import lease_claim_time, lease_write_time, new_lease_owner
 from androidapm_server.db.maintenance import maintain_once
 from androidapm_server.db.models import InboxEvent
@@ -59,11 +65,11 @@ async def export_once(
         )
         for event in events:
             if not event.export_signal_states_json:
-                required = {"logs": "pending"}
+                required = {"logs": SIGNAL_STATE_PENDING}
                 if settings.otlp_metrics_enabled:
-                    required["metrics"] = "pending"
+                    required["metrics"] = SIGNAL_STATE_PENDING
                 if settings.otlp_traces_enabled:
-                    required["traces"] = "pending"
+                    required["traces"] = SIGNAL_STATE_PENDING
                 # Freeze the required signal set in the same durable claim transaction.
                 # Turning off a switch cannot discard a previously pending export.
                 event.export_signal_states_json = required
@@ -79,7 +85,7 @@ async def export_once(
         event
         for event in events
         if event.attempt_count > settings.worker_max_attempts
-        and "pending" in event.export_signal_states_json.values()
+        and SIGNAL_STATE_PENDING in event.export_signal_states_json.values()
     ]
     completed_exhausted = 0
     if exhausted:
@@ -103,7 +109,7 @@ async def export_once(
 
     owned_clients: list[OtlpLogsClient] = []
     if metrics_client is None and any(
-        e.export_signal_states_json.get("metrics") == "pending" for e in events
+        e.export_signal_states_json.get("metrics") == SIGNAL_STATE_PENDING for e in events
     ):
         metrics_client = OtlpMetricsClient(
             settings.otlp_metrics_endpoint,
@@ -112,7 +118,7 @@ async def export_once(
         )
         owned_clients.append(metrics_client)
     if traces_client is None and any(
-        e.export_signal_states_json.get("traces") == "pending" for e in events
+        e.export_signal_states_json.get("traces") == SIGNAL_STATE_PENDING for e in events
     ):
         traces_client = OtlpTracesClient(
             settings.otlp_traces_endpoint, settings.otlp_headers_json, settings.otlp_timeout_seconds
@@ -128,7 +134,7 @@ async def export_once(
             pending = [
                 event
                 for event in events
-                if event.export_signal_states_json.get(signal) == "pending"
+                if event.export_signal_states_json.get(signal) == SIGNAL_STATE_PENDING
             ]
             if not pending or transport is None:
                 continue
@@ -158,7 +164,7 @@ async def export_once(
             payload, exportable, invalid, empty = _encode_signal(pending, signal, builder)
             async with factory() as session:
                 for event in empty:
-                    await _record_signal(session, event, owner, signal, "not_applicable")
+                    await _record_signal(session, event, owner, signal, SIGNAL_STATE_NOT_APPLICABLE)
                 for event in invalid:
                     result = ExportResult(
                         False,
@@ -167,7 +173,7 @@ async def export_once(
                         "The persisted event cannot be mapped to OTLP",
                     )
                     errors[event.id] = result
-                    await _record_signal(session, event, owner, signal, "failed", result)
+                    await _record_signal(session, event, owner, signal, SIGNAL_STATE_FAILED, result)
                 await session.commit()
             if not exportable:
                 continue
@@ -180,10 +186,12 @@ async def export_once(
             async with factory() as session:
                 for event in exportable:
                     if result.success:
-                        await _record_signal(session, event, owner, signal, "delivered")
+                        await _record_signal(session, event, owner, signal, SIGNAL_STATE_DELIVERED)
                     elif not result.retryable:
                         errors[event.id] = result
-                        await _record_signal(session, event, owner, signal, "failed", result)
+                        await _record_signal(
+                            session, event, owner, signal, SIGNAL_STATE_FAILED, result
+                        )
                     else:
                         errors[event.id] = result
                 await session.commit()
@@ -195,8 +203,8 @@ async def export_once(
     failed_events: list[tuple[InboxEvent, bool]] = []
     for event in events:
         states = event.export_signal_states_json
-        retryable = "pending" in states.values()
-        failed = "failed" in states.values()
+        retryable = SIGNAL_STATE_PENDING in states.values()
+        failed = SIGNAL_STATE_FAILED in states.values()
         if not retryable and not failed:
             delivered_ids.append(event.id)
         else:
@@ -287,30 +295,43 @@ def _encode_signal(
     for event in events:
         try:
             request = builder([event])
-            request.SerializeToString()
         except MAPPING_ERRORS:
             invalid.append(event)
         else:
             (valid if getattr(request, group_field) else empty).append(event)
-    return builder(valid).SerializeToString() if valid else b"", valid, invalid, empty
+    if not valid:
+        return b"", valid, invalid, empty
+    # Classifying empties needs one projection per event, but serialization happens once
+    # for the whole healthy batch instead of once per event plus once for the batch.
+    payload, serialized, serialize_invalid = _encode_isolated_projection(valid, builder)
+    invalid.extend(serialize_invalid)
+    return payload, serialized, invalid, empty
 
 
 def _encode_isolated_batch(
     events: list[InboxEvent],
 ) -> tuple[bytes, list[InboxEvent], list[InboxEvent]]:
     """Use one encoding on the healthy path; isolate deterministic historical bad rows."""
+    return _encode_isolated_projection(events, build_logs_request)
+
+
+def _encode_isolated_projection(
+    events: list[InboxEvent],
+    builder: Callable[[list[InboxEvent]], Any],
+) -> tuple[bytes, list[InboxEvent], list[InboxEvent]]:
+    """Serialize the batch once, falling back to per-event isolation only on failure."""
     try:
-        return build_logs_request(events).SerializeToString(), events, []
+        return builder(events).SerializeToString(), events, []
     except MAPPING_ERRORS:
         valid, invalid = [], []
         for event in events:
             try:
-                build_logs_request([event]).SerializeToString()
+                builder([event]).SerializeToString()
             except MAPPING_ERRORS:
                 invalid.append(event)
             else:
                 valid.append(event)
-        payload = build_logs_request(valid).SerializeToString() if valid else b""
+        payload = builder(valid).SerializeToString() if valid else b""
         return payload, valid, invalid
 
 

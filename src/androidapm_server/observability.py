@@ -12,6 +12,13 @@ from sqlalchemy import and_, case, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from androidapm_server.config import Settings
+from androidapm_server.constants import (
+    INBOX_STATUS_AWAITING_SYMBOLS,
+    INBOX_STATUS_DEAD_LETTER,
+    INBOX_STATUS_DELIVERED,
+    INBOX_STATUS_PENDING,
+    INBOX_STATUS_PROCESSING,
+)
 from androidapm_server.db.models import InboxEvent
 from androidapm_server.db.session import get_session_factory
 from androidapm_server.metrics import (
@@ -23,7 +30,13 @@ from androidapm_server.metrics import (
     PROCESS_ROLE,
 )
 
-INBOX_STATES = ("pending", "processing", "awaiting_symbols", "delivered", "dead_letter")
+INBOX_STATES = (
+    INBOX_STATUS_PENDING,
+    INBOX_STATUS_PROCESSING,
+    INBOX_STATUS_AWAITING_SYMBOLS,
+    INBOX_STATUS_DELIVERED,
+    INBOX_STATUS_DEAD_LETTER,
+)
 SNAPSHOT_TIMEOUT_SECONDS = 3
 
 
@@ -40,8 +53,8 @@ async def refresh_inbox_metrics(session: AsyncSession, now: datetime | None = No
     """Observe exact backlog state; failed observations must not look like an empty inbox."""
     observed = now or datetime.now(UTC)
     eligible = or_(
-        and_(InboxEvent.status == "pending", InboxEvent.next_attempt_at <= observed),
-        and_(InboxEvent.status == "processing", InboxEvent.lease_expires_at <= observed),
+        and_(InboxEvent.status == INBOX_STATUS_PENDING, InboxEvent.next_attempt_at <= observed),
+        and_(InboxEvent.status == INBOX_STATUS_PROCESSING, InboxEvent.lease_expires_at <= observed),
     )
     try:
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_SECONDS):

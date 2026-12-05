@@ -75,7 +75,7 @@ export function EventDetailPage() {
 
   const item = metadata.event;
   const facts: Array<[string, string]> = [
-    ["会话身份", item.sessionIdentityQuality ?? "ABSENT"],
+    ["会话身份", item.sessionIdentityQuality],
     ["设备型号", item.deviceModel ?? "未提供"],
     ["OS 版本", item.osVersion ?? "未提供"],
     ["事件 ID", item.eventId],

@@ -20,6 +20,9 @@ from pathlib import Path
 MIN_KEY_BYTES = 32
 MIN_DATABASE_PASSWORD_BYTES = 16
 MAX_KEY_VERSIONS = 16
+# Externally reachable deployment labels. A public "staging" instance needs the same
+# strong secrets and Secure cookies as production; only local/test labels are exempt.
+EXTERNAL_ENVIRONMENTS = frozenset({"production", "staging"})
 PLACEHOLDER_MARKERS = (
     "replace-with",
     "change-me",
@@ -77,8 +80,10 @@ def _is_public_host(domain: str) -> bool:
 def validate(values: dict[str, str]) -> list[str]:
     """Return human-readable failures without echoing any configured value."""
     failures: list[str] = []
-    if values.get("APM_ENVIRONMENT", "").strip().lower() != "production":
-        failures.append("APM_ENVIRONMENT: must be 'production' for an external deployment")
+    if values.get("APM_ENVIRONMENT", "").strip().lower() not in EXTERNAL_ENVIRONMENTS:
+        failures.append(
+            "APM_ENVIRONMENT: must be 'production' or 'staging' for an external deployment"
+        )
     if values.get("APM_WEB_SESSION_COOKIE_SECURE", "").strip().lower() != "true":
         failures.append("APM_WEB_SESSION_COOKIE_SECURE: must be 'true'")
 

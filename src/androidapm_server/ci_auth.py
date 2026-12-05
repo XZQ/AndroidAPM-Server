@@ -10,8 +10,8 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from androidapm_server.auth import PASSWORD_HASHER
-from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, dummy_argon2_hash
+from androidapm_server.auth import PASSWORD_HASHER, parse_prefixed_bearer
+from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, verify_dummy_secret
 from androidapm_server.db.models import CiKey, Tenant
 from androidapm_server.errors import ApiError
 
@@ -55,7 +55,7 @@ async def authenticate_ci_key(
     )
     row = result.one_or_none()
     if row is None:
-        await _verify_dummy(secret)
+        await verify_dummy_secret(secret)
         raise _invalid_ci_credential()
     ci_key, tenant = row
     try:
@@ -83,20 +83,10 @@ async def authenticate_ci_key(
 
 def _parse_ci_bearer(authorization: str | None) -> tuple[str, str]:
     """Parse the versioned CI Bearer key without accepting ingest-key prefixes."""
-    if authorization is None or len(authorization) > 256 or not authorization.startswith("Bearer "):
+    parsed = parse_prefixed_bearer(authorization, CI_KEY_PREFIX)
+    if parsed is None:
         raise _invalid_ci_credential()
-    parts = authorization.removeprefix("Bearer ").split(CI_KEY_SEPARATOR, maxsplit=2)
-    if len(parts) != 3 or parts[0] != CI_KEY_PREFIX or not parts[1] or not parts[2]:
-        raise _invalid_ci_credential()
-    return parts[1], parts[2]
-
-
-async def _verify_dummy(secret: str) -> None:
-    """Narrow timing differences when an unknown CI key id is supplied."""
-    try:
-        await HASH_VERIFIER.verify(PASSWORD_HASHER.verify, dummy_argon2_hash(), secret)
-    except (InvalidHashError, VerificationError, VerifyMismatchError):
-        pass
+    return parsed
 
 
 def _invalid_ci_credential() -> ApiError:

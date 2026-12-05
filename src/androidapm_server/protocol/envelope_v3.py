@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass
 
@@ -20,7 +19,13 @@ from androidapm_server.constants import (
 from androidapm_server.domain import ApmEvent, NativeFrameIdentity, OccurrenceContext
 from androidapm_server.errors import ApiError
 from androidapm_server.generated.apm_event_pb2 import ApmBatchEnvelope, ApmEventMessage
-from androidapm_server.protocol.envelope_v2 import _require_bounded, _typed_value
+from androidapm_server.protocol.envelope_v2 import (
+    _batch_id_digest,
+    _invalid_envelope,
+    _invalid_event,
+    _require_bounded,
+    _typed_value,
+)
 from androidapm_server.protocol.line import _safe_validation_message
 
 _BATCH_ID_PATTERN = re.compile(r"^b3-[0-9a-f]{32}$")
@@ -108,13 +113,8 @@ def decode_envelope_v3(payload: bytes, max_events: int) -> DecodedEnvelopeV3:
 
 def stable_batch_id_v3(event_ids: list[str]) -> str:
     """Recompute the schema-V3 batch identity with ordered length delimiters."""
-    digest = hashlib.sha256()
-    digest.update(bytes((int(SCHEMA_VERSION_V3),)))
-    for event_id in event_ids:
-        identity = event_id.encode("utf-8")
-        digest.update(len(identity).to_bytes(4, byteorder="big", signed=False))
-        digest.update(identity)
-    return V3_BATCH_ID_PREFIX + digest.digest()[:V3_BATCH_ID_HASH_BYTES].hex()
+    digest = _batch_id_digest(event_ids, SCHEMA_VERSION_V3)
+    return V3_BATCH_ID_PREFIX + digest[:V3_BATCH_ID_HASH_BYTES].hex()
 
 
 def _to_event(
@@ -192,13 +192,3 @@ def _to_event(
             False,
             event_index,
         ) from error
-
-
-def _invalid_envelope(message: str) -> ApiError:
-    """Create a whole-envelope validation failure."""
-    return ApiError(422, "invalid_event", message, False, 0)
-
-
-def _invalid_event(message: str, event_index: int) -> ApiError:
-    """Create an event-located V3 validation failure."""
-    return ApiError(422, "invalid_event", message, False, event_index)

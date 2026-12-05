@@ -5,6 +5,7 @@ const sessionBody = {
   scope: { tenantId: "local", appId: "com.example", environment: "production" },
   role: "investigator",
   expiresAtMs: 1_800_000_000_000,
+  environment: "production",
 };
 
 beforeEach(() => {

@@ -16,6 +16,7 @@ from opentelemetry.proto.metrics.v1.metrics_pb2 import (
 from opentelemetry.proto.resource.v1.resource_pb2 import Resource
 
 from androidapm_server.db.models import InboxEvent
+from androidapm_server.domain import IdentityQuality
 from androidapm_server.otlp.logs import OTLP_SCHEMA_URL, SCOPE_NAME, SCOPE_VERSION, _key_values
 from androidapm_server.performance_catalog import PERFORMANCE_FIELDS, PerformanceField
 
@@ -53,7 +54,8 @@ def resource_key(event: InboxEvent) -> tuple[str, str, str, str, str]:
         event.app_id,
         event.environment,
         event.app_version
-        if event.release_identity_quality == "OCCURRENCE_BOUND" and event.app_version
+        if event.release_identity_quality == IdentityQuality.OCCURRENCE_BOUND.value
+        and event.app_version
         else "",
         event.sdk_version,
     )

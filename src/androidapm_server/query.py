@@ -9,12 +9,14 @@ import hmac
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
+from functools import lru_cache
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from androidapm_server.constants import (
+    EVENT_FAMILIES,
     EVIDENCE_AVAILABLE,
     EVIDENCE_EXPIRED,
     EVIDENCE_MISSING,
@@ -34,6 +36,8 @@ from androidapm_server.domain import IdentityQuality
 from androidapm_server.errors import ApiError
 from androidapm_server.normalization import field_availability
 from androidapm_server.query_auth import QueryPrincipal
+from androidapm_server.timeutil import as_utc
+from androidapm_server.tokens import b64url_decode, b64url_encode
 
 QUERY_SOURCE = "durable_inbox"
 QUERY_CURSOR_VERSION = 1
@@ -972,7 +976,7 @@ def event_summary(event: InboxEvent) -> EventSummary:
         os_version=event.os_version,
         occurrence_timestamp_ms=event.occurrence_timestamp_ms,
         collection_timestamp_ms=event.collection_timestamp_ms,
-        received_at=_aware(event.received_at),
+        received_at=as_utc(event.received_at),
         timestamp_quality=event.timestamp_quality,
         scene=_string_value(payload, "scene"),
         process_name=_string_value(payload, "process_name", "processName"),
@@ -1000,7 +1004,7 @@ def decision_response(decision: ReleaseDecision) -> ReleaseDecisionResponse:
         evidence_to_ms=decision.evidence_to_ms,
         reason=decision.reason,
         evidence=ReleaseEvidence.model_validate(decision.evidence_json),
-        created_at=_aware(decision.created_at),
+        created_at=as_utc(decision.created_at),
     )
 
 
@@ -1043,7 +1047,7 @@ def encode_cursor(
         separators=(",", ":"),
     ).encode("utf-8")
     signature = hmac.new(key, payload, hashlib.sha256).digest()
-    return f"{_b64url(payload)}.{_b64url(signature)}"
+    return f"{b64url_encode(payload)}.{b64url_encode(signature)}"
 
 
 def decode_cursor(cursor: str, filter_hash: str, key_b64: str) -> tuple[int, int]:
@@ -1051,8 +1055,8 @@ def decode_cursor(cursor: str, filter_hash: str, key_b64: str) -> tuple[int, int
     key = _cursor_key(key_b64)
     try:
         encoded_payload, encoded_signature = cursor.split(".", maxsplit=1)
-        payload = _b64url_decode(encoded_payload)
-        signature = _b64url_decode(encoded_signature)
+        payload = b64url_decode(encoded_payload)
+        signature = b64url_decode(encoded_signature)
         expected = hmac.new(key, payload, hashlib.sha256).digest()
         if not hmac.compare_digest(signature, expected):
             raise ValueError("signature mismatch")
@@ -1598,21 +1602,13 @@ def _is_late(fact: QueryFact, late_after_ms: int) -> bool:
     """Compare receive time to occurrence time without mixing either query axis."""
     if fact.late is not None:
         return fact.late
-    received_ms = int(_aware(fact.received_at).timestamp() * 1_000)
+    received_ms = int(as_utc(fact.received_at).timestamp() * 1_000)
     return received_ms - fact.occurrence_timestamp_ms > late_after_ms
 
 
 def _event_family(module: str, name: str) -> str:
     """Map only exact product events; crash-module membership alone is insufficient."""
-    return {
-        ("crash", "java_crash"): "JAVA_CRASH",
-        ("crash", "native_crash"): "NATIVE_CRASH",
-        ("crash", "tombstone_crash"): "NATIVE_TOMBSTONE",
-        ("anr", "anr_detected"): "ANR",
-        ("crash", "app_exit"): "APP_EXIT",
-        ("core", "sdk_health"): "SDK_HEALTH",
-        ("core", "session_start"): "SESSION_START",
-    }.get((module, name), "UNREGISTERED")
+    return EVENT_FAMILIES.get((module, name), "UNREGISTERED")
 
 
 def _string_value(value: dict[str, Any], *keys: str) -> str | None:
@@ -1630,15 +1626,16 @@ def _bool_value(value: dict[str, Any], key: str) -> bool | None:
     return item if isinstance(item, bool) else None
 
 
-def _aware(value: datetime) -> datetime:
-    """Restore UTC tzinfo for SQLite while PostgreSQL returns aware timestamps."""
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+@lru_cache(maxsize=4)
+def _decode_cursor_key(value: str) -> bytes:
+    """Decode the dedicated cursor key once per configured value."""
+    return base64.b64decode(value, validate=True)
 
 
 def _cursor_key(value: str) -> bytes:
     """Decode a dedicated cursor HMAC key and fail closed when it is absent or weak."""
     try:
-        key = base64.b64decode(value, validate=True)
+        key = _decode_cursor_key(value)
     except (ValueError, binascii.Error) as error:
         raise ApiError(
             503,
@@ -1654,20 +1651,3 @@ def _cursor_key(value: str) -> bytes:
             True,
         )
     return key
-
-
-def _b64url(value: bytes) -> str:
-    """Encode bytes without padding for URL-safe cursor transport."""
-    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
-
-
-def _b64url_decode(value: str) -> bytes:
-    """Decode one unpadded URL-safe cursor component."""
-    decoded = base64.b64decode(
-        value + "=" * (-len(value) % 4),
-        altchars=b"-_",
-        validate=True,
-    )
-    if _b64url(decoded) != value:
-        raise ValueError("cursor component is not canonical base64url")
-    return decoded

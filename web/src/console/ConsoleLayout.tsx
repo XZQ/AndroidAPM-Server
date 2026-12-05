@@ -54,9 +54,9 @@ export function ConsoleLayout({ value }: { value: ConsoleContextValue }) {
 
   const rangeHours = Math.round((filters.toMs - filters.fromMs) / 3_600_000);
   // The backend reports its runtime environment; only an explicit "local" label
-  // justifies the synthetic-preview warning. Older backends omit the field, and an
-  // absent/invalid label must stay unknown rather than be claimed as a real deploy.
-  const runtimeEnvironment = (session.environment ?? "").trim();
+  // justifies the synthetic-preview warning. An invalid label must stay unknown
+  // rather than be claimed as a real deployment.
+  const runtimeEnvironment = session.environment.trim();
   const isLocalPreview = runtimeEnvironment.toLowerCase() === "local";
   const hasKnownDeployment = /^[A-Za-z0-9._-]{1,32}$/.test(runtimeEnvironment);
   return (

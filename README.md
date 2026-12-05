@@ -16,7 +16,7 @@
 | 统计口径 | Normalization v4：246 数值字段 / 66 精确事件 / 29 固定类别（以 [统计契约](docs/12-统计契约与口径.md) 为准） |
 | SDK 契约 | 客户端仍是 durable **V4**；服务端字段 7–9 为向后兼容 optional 扩展，标准 `session_start` / device / OS / span v2 尚未由客户端上报 |
 | 云端 | 首尔轻量应用服务器上的 HTTPS 服务已上线，运行事实见 [云端运行环境](docs/13-云端运行环境.md) |
-| 验收 | SigNoz 真实接收、通知渠道、备份/PITR、SSO/KMS、真机采集与容量/soak **仍未通过** |
+| 验收 | SigNoz 真实接收、通知渠道、备份/PITR、SSO/KMS、设备矩阵与容量/soak **仍未通过**；单次真机 Strict V3 全链路 E2E 已通过（见 PROJECT_HANDOFF 2026-11-29） |
 
 > **公网可达不等于生产验收通过。** 仓库改动不会自动同步到线上，发布须按 runbook 执行并重新验证。
 
@@ -87,11 +87,12 @@ uv run androidapm-admin create-ci-key --tenant-id local --tenant-name Local --ap
 ```
 
 - 接收含 installation 的 V2 或任何 V3 事件前，必须配置 `APM_INSTALLATION_HMAC_KEYS_JSON`（版本 → 至少 32 字节 Base64）与 `APM_INSTALLATION_HMAC_ACTIVE_KEY_VERSION`；不可用时 Gateway **fail closed**。轮换时保留旧版本，直到对应行不可能再重放。
-- 事件分页另需 `APM_QUERY_CURSOR_HMAC_KEY_B64`；Web 会话另需 `APM_WEB_SESSION_HMAC_KEY_B64`，生产还要求 `APM_WEB_SESSION_COOKIE_SECURE=true`。空或弱配置一律 fail closed。
+- 事件分页另需 `APM_QUERY_CURSOR_HMAC_KEY_B64`；Web 会话另需 `APM_WEB_SESSION_HMAC_KEY_B64`，对外部署（`production`/`staging`）还要求 `APM_WEB_SESSION_COOKIE_SECURE=true` 且会话密钥 ≥32 字节，运行时与部署前脚本口径一致。空或弱配置一律 fail closed。
 - `viewer` 只能读 L0 聚合，`investigator` 可额外读 L1/L2 并记录发布决策；只有独立创建的 `admin` 能管理当前 scope 的凭据、配置、告警与应用名称，既有凭据不会自动提权。
-- 远程配置版本不可变且用 Ed25519 签名：`uv run androidapm-admin generate-config-keypair`，私钥只放服务端，公钥固定到客户端后再开启轮询。
+- 远程配置版本不可变且用 Ed25519 签名：`uv run androidapm-admin generate-config-keypair`，私钥只放承担签发的 Gateway 容器（worker/symbolizer/alerts 不持有），公钥固定到客户端后再开启轮询。
+- 审计日志按 `APM_AUDIT_RETENTION_DAYS`（默认 365，范围 30–3650）有界裁剪，裁剪动作自身被审计；最短留存属合规决策，部署前按辖区要求设定。
 
-完整样例见 [.env.example](.env.example) / [.env.production.example](.env.production.example)。部署前执行 `python scripts/check_production_config.py --env-file .env.production` 做强校验：只输出键名与失败原因，不打印任何值，也不改变 local/test 的启动行为。
+完整样例见 [.env.example](.env.example) / [.env.production.example](.env.production.example)。部署前执行 `python scripts/check_production_config.py --env-file .env.production` 做强校验（对外标签 `production` 与 `staging` 同等要求）：只输出键名与失败原因，不打印任何值，也不改变 local/test 的启动行为。
 
 ## 符号化制品
 
@@ -120,7 +121,7 @@ git diff --check
 
 云端已有一条运行中的 HTTPS 部署（部署根 `/opt/androidapm`，运行事实与历史差异见 [云端运行环境](docs/13-云端运行环境.md)）。仓库改动需重新部署才会在线上生效。服务器侧仍待完成：处理主机安全事件、接入外部 OTLP 接收端并开启导出验收、建设自动异地备份与 PITR、绑定正式域名及同步反代配置纳管。清单见 [云端运行环境](docs/13-云端运行环境.md) 与 [云端待建设清单](docs/云端待建设清单.md)。
 
-发布前不得把以下项目标记为通过：真实 SigNoz staging E2E 与 Dashboard/告警、通知渠道触发/恢复、真实 R8/每 ABI 符号化、SSO/KMS/HSM、备份恢复与故障注入、容量与 72h soak、物理设备采集、PostgreSQL 生产并发与 TLS 现场验收。
+发布前不得把以下项目标记为通过：真实 SigNoz staging E2E 与 Dashboard/告警、通知渠道触发/恢复、真实 R8/每 ABI 符号化、SSO/KMS/HSM、备份恢复与故障注入、容量与 72h soak、多设备矩阵采集（单次真机 Strict V3 E2E 已通过，不等于设备矩阵验收）、PostgreSQL 生产并发与 TLS 现场验收。
 
 ## 文档索引
 

@@ -6,6 +6,7 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from typing import Any, Literal
 
 import httpx
@@ -24,6 +25,7 @@ from androidapm_server.performance import count_window_events, load_observations
 from androidapm_server.performance_catalog import PERFORMANCE_BY_ID
 from androidapm_server.query import QueryModel
 from androidapm_server.query_auth import QueryPrincipal
+from androidapm_server.timeutil import as_utc
 
 logger = structlog.get_logger(__name__)
 ALERT_COUNT_EVENTS = {
@@ -49,18 +51,24 @@ class NotificationChannel(BaseModel):
 def configured_channels(settings: Settings) -> dict[str, NotificationChannel]:
     """Validate configured aliases without returning URLs or credentials to the browser."""
     try:
-        raw = json.loads(settings.notification_channels_json.get_secret_value())
-        if not isinstance(raw, dict) or len(raw) > 20:
-            raise ValueError("Invalid channel map")
-        if any(not isinstance(key, str) or not key or len(key) > 64 for key in raw):
-            raise ValueError("Invalid alias")
-        return {key: NotificationChannel.model_validate(value) for key, value in raw.items()}
+        return _parse_channels(settings.notification_channels_json.get_secret_value())
     except (ValueError, TypeError) as error:
         raise ApiError(
             503,
             "notification_configuration_invalid",
             "Notification channels need server configuration",
         ) from error
+
+
+@lru_cache(maxsize=8)
+def _parse_channels(raw: str) -> dict[str, NotificationChannel]:
+    """Parse one channel map per distinct configuration; callers must not mutate the result."""
+    document = json.loads(raw)
+    if not isinstance(document, dict) or len(document) > 20:
+        raise ValueError("Invalid channel map")
+    if any(not isinstance(key, str) or not key or len(key) > 64 for key in document):
+        raise ValueError("Invalid alias")
+    return {key: NotificationChannel.model_validate(value) for key, value in document.items()}
 
 
 def alert_metric_catalog() -> list[dict[str, str]]:
@@ -139,11 +147,6 @@ class AlertRuleInput(QueryModel):
         elif self.threshold < 0:
             raise ValueError("threshold must be >= 0 for non-negative metrics")
         return self
-
-
-def as_utc(value: datetime) -> datetime:
-    """Normalize SQLite's naive UTC values and PostgreSQL's aware values."""
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def rule_json(rule: AlertRule) -> dict[str, Any]:
@@ -282,6 +285,25 @@ async def evaluate_scope(
     isolate_budget_errors: bool = False,
 ) -> int:
     """Serialize automatic and manual evaluation with the same tenant row lock."""
+    evaluated, _ = await evaluate_scope_report(
+        session,
+        settings,
+        principal,
+        now,
+        isolate_budget_errors=isolate_budget_errors,
+    )
+    return evaluated
+
+
+async def evaluate_scope_report(
+    session: AsyncSession,
+    settings: Settings,
+    principal: QueryPrincipal,
+    now: datetime | None = None,
+    *,
+    isolate_budget_errors: bool = False,
+) -> tuple[int, int]:
+    """Evaluate one scope and report ``(evaluated, budget_blocked)`` rule counts."""
     # PostgreSQL locks cross-process; SQLite serializes local writers through this update.
     await session.execute(
         update(Tenant).where(Tenant.id == principal.tenant_id).values(active=Tenant.active)
@@ -300,6 +322,7 @@ async def evaluate_scope(
         )
     ).all()
     evaluated = 0
+    budget_blocked = 0
     for rule in rules:
         try:
             await evaluate_rule(session, rule, settings, now or datetime.now(UTC))
@@ -315,9 +338,10 @@ async def evaluate_scope(
                     environment=principal.environment,
                     rule_id=rule.id,
                 )
+                budget_blocked += 1
                 continue
             raise
-    return evaluated
+    return evaluated, budget_blocked
 
 
 async def deliver_once(

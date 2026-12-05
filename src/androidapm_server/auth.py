@@ -14,7 +14,7 @@ from androidapm_server.auth_budget import (
     AUTH_ATTEMPTS,
     HASH_VERIFIER,
     SHARED_PASSWORD_HASHER,
-    dummy_argon2_hash,
+    verify_dummy_secret,
 )
 from androidapm_server.db.models import IngestKey, Tenant
 from androidapm_server.errors import ApiError
@@ -23,6 +23,7 @@ KEY_PREFIX = "apm1"
 KEY_SEPARATOR = "_"
 KEY_ID_BYTES = 9
 KEY_SECRET_BYTES = 32
+MAX_AUTHORIZATION_BYTES = 256
 PASSWORD_HASHER = SHARED_PASSWORD_HASHER
 
 
@@ -47,15 +48,30 @@ def generate_ingest_key() -> tuple[str, str, str]:
     return key_id, plaintext, PASSWORD_HASHER.hash(secret)
 
 
+def parse_prefixed_bearer(authorization: str | None, prefix: str) -> tuple[str, str] | None:
+    """Return ``(key_id, secret)`` for a strict Bearer token of one audience, else None.
+
+    Every credential audience shares the ``apm<prefix>_<hex id>_<secret>`` shape; only the
+    caller knows which prefix it accepts, so the audience error stays with the caller.
+    """
+    if (
+        authorization is None
+        or len(authorization) > MAX_AUTHORIZATION_BYTES
+        or not authorization.startswith("Bearer ")
+    ):
+        return None
+    parts = authorization.removeprefix("Bearer ").split(KEY_SEPARATOR, maxsplit=2)
+    if len(parts) != 3 or parts[0] != prefix or not parts[1] or not parts[2]:
+        return None
+    return parts[1], parts[2]
+
+
 def parse_bearer_token(authorization: str | None) -> tuple[str, str]:
     """Parse a strict Bearer credential and return its lookup id and secret."""
-    if authorization is None or len(authorization) > 256 or not authorization.startswith("Bearer "):
+    parsed = parse_prefixed_bearer(authorization, KEY_PREFIX)
+    if parsed is None:
         raise _invalid_credential()
-    token = authorization.removeprefix("Bearer ")
-    parts = token.split(KEY_SEPARATOR, maxsplit=2)
-    if len(parts) != 3 or parts[0] != KEY_PREFIX or not parts[1] or not parts[2]:
-        raise _invalid_credential()
-    return parts[1], parts[2]
+    return parsed
 
 
 async def authenticate_ingest_key(
@@ -75,7 +91,7 @@ async def authenticate_ingest_key(
     row = result.one_or_none()
     if row is None:
         # A dummy verification narrows observable timing differences for unknown key ids.
-        await _verify_dummy_secret(secret)
+        await verify_dummy_secret(secret)
         raise _invalid_credential()
     ingest_key, tenant = row
     try:
@@ -108,14 +124,6 @@ async def authenticate_ingest_key(
         ingest_key.requests_per_minute,
         ingest_key.events_per_minute,
     )
-
-
-async def _verify_dummy_secret(secret: str) -> None:
-    """Spend approximately one password verification for an unknown key id."""
-    try:
-        await HASH_VERIFIER.verify(PASSWORD_HASHER.verify, dummy_argon2_hash(), secret)
-    except (InvalidHashError, VerificationError, VerifyMismatchError):
-        pass
 
 
 def _invalid_credential() -> ApiError:

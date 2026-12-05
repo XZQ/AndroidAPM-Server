@@ -128,8 +128,8 @@ export function OverviewPage() {
 
       <section className="console-metric-row" aria-label="发布关键指标">
         <MetricTile label="Java Crash" metric={health.newRelease.metrics.javaCrashEvents} delta={health.comparison.javaCrashEventDelta} />
-        {health.newRelease.metrics.nativeCrashEvents && <MetricTile label="Native Crash" metric={health.newRelease.metrics.nativeCrashEvents} delta={health.comparison.nativeCrashEventDelta ?? null} />}
-        {health.newRelease.metrics.nativeTombstoneEvents && <MetricTile label="历史 Tombstone" metric={health.newRelease.metrics.nativeTombstoneEvents} delta={health.comparison.nativeTombstoneEventDelta ?? null} />}
+        <MetricTile label="Native Crash" metric={health.newRelease.metrics.nativeCrashEvents} delta={health.comparison.nativeCrashEventDelta} />
+        <MetricTile label="历史 Tombstone" metric={health.newRelease.metrics.nativeTombstoneEvents} delta={health.comparison.nativeTombstoneEventDelta} />
         <MetricTile label="ANR" metric={health.newRelease.metrics.anrEvents} delta={health.comparison.anrEventDelta} />
         <MetricTile label="受影响安装" metric={health.newRelease.metrics.affectedInstallations} delta={health.comparison.affectedInstallationDelta} />
         <MetricTile label="活跃安装" metric={health.newRelease.metrics.activeInstallations} />
@@ -148,6 +148,7 @@ export function OverviewPage() {
               { label: `${filters.newRelease} Crash`, color: "#52d9ba", values: health.trend.map((point) => point.newJavaCrashEvents) },
               { label: `${filters.newRelease} ANR`, color: "#ffb84d", values: health.trend.map((point) => point.newAnrEvents) },
               { label: `${filters.baselineRelease} Crash`, color: "#63758a", values: health.trend.map((point) => point.baselineJavaCrashEvents) },
+              { label: `${filters.baselineRelease} ANR`, color: "#c99a5b", values: health.trend.map((point) => point.baselineAnrEvents) },
             ]}
             summary={`当前版本 Java Crash ${health.newRelease.metrics.javaCrashEvents.value ?? "不可用"}，ANR ${health.newRelease.metrics.anrEvents.value ?? "不可用"}；基线 Java Crash ${health.baselineRelease.metrics.javaCrashEvents.value ?? "不可用"}`}
           />

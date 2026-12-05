@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 
@@ -103,14 +104,19 @@ async def mark_failed(
 ) -> int:
     """Retry or dead-letter owned rows without allowing stale owners to mutate them."""
     observed = lease_write_time(session, now)
-    changed = 0
+    # Rows sharing one outcome and backoff are updated together; the fence is identical
+    # per row, so grouping only removes round-trips from a failing batch.
+    groups: dict[tuple[bool, int], list[int]] = defaultdict(list)
     for event in events:
         should_retry = retryable and event.attempt_count < max_attempts
         delay = retry_after_seconds or min(2 ** min(event.attempt_count, 8), MAX_BACKOFF_SECONDS)
+        groups[(should_retry, delay)].append(event.id)
+    changed = 0
+    for (should_retry, delay), event_ids in groups.items():
         result = await session.execute(
             update(InboxEvent)
             .where(
-                InboxEvent.id == event.id,
+                InboxEvent.id.in_(event_ids),
                 InboxEvent.status == INBOX_STATUS_PROCESSING,
                 InboxEvent.lease_owner == owner,
                 InboxEvent.lease_expires_at > observed,

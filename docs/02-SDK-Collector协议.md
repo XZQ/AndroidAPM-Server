@@ -13,14 +13,14 @@ POST /v1/events
 Authorization: Bearer <ingest-key>
 Content-Type: text/plain; charset=utf-8 | application/x-protobuf
 Content-Encoding: gzip                         # 可选
-X-APM-Schema-Version: 1
-X-APM-App-Id: com.example.app
-X-APM-Environment: production
-X-APM-SDK-Version: 0.1.0
-X-APM-App-Version: 1.2.3                       # 建议
-X-APM-App-Build: 123                           # 建议
-X-APM-Version-Code: 42                         # 兼容字段；当前仍是请求级声明
-X-APM-Variant: release                         # 兼容字段；当前仍是请求级声明
+X-Apm-Schema-Version: 1
+X-Apm-App-Id: com.example.app
+X-Apm-Environment: production
+X-Apm-SDK-Version: 0.1.0
+X-Apm-App-Version: 1.2.3                       # 建议
+X-Apm-App-Build: 123                           # 建议
+X-Apm-Version-Code: 42                         # 兼容字段；当前仍是请求级声明
+X-Apm-Variant: release                         # 兼容字段；当前仍是请求级声明
 ```
 
 tenant 不接受客户端直接指定，而是由 Bearer 凭据解析。凭据允许的 app/environment 与请求头必须匹配。客户端已有每请求调用的 `HttpHeaderProvider`，可以在不重建 uploader 的情况下刷新短期 Token，provider 失败时 durable rows 保持 pending 且不会复用旧 Token。当前缺口是生产 Token 签发/撤销/刷新服务及真实部署联调，不是 SDK Header 扩展点。

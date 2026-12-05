@@ -7,11 +7,13 @@ import hashlib
 import hmac
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from androidapm_server.timeutil import as_utc
 
 ROLLOUT_DENOMINATOR = 10_000
 
@@ -121,11 +123,6 @@ def rollout_includes(rollout_salt: str, installation_id: str, basis_points: int)
     return int.from_bytes(digest[:8], "big") % ROLLOUT_DENOMINATOR < basis_points
 
 
-def _as_utc(value: datetime) -> datetime:
-    """Treat naive datetimes as UTC rather than shifting them by host timezone."""
-    return value.astimezone(UTC) if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
 def _unsigned_envelope(
     revision: int,
     issued_at: datetime,
@@ -137,8 +134,8 @@ def _unsigned_envelope(
     """Build the exact fields covered by the signature."""
     return {
         "revision": revision,
-        "issuedAt": _as_utc(issued_at).isoformat().replace("+00:00", "Z"),
-        "expiresAt": _as_utc(expires_at).isoformat().replace("+00:00", "Z"),
+        "issuedAt": as_utc(issued_at).isoformat().replace("+00:00", "Z"),
+        "expiresAt": as_utc(expires_at).isoformat().replace("+00:00", "Z"),
         "rolloutBasisPoints": rollout_basis_points,
         "payload": payload,
         "keyId": key_id,

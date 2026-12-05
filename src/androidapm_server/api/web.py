@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from androidapm_server.api.middleware import no_store
 from androidapm_server.config import Settings, get_settings
 from androidapm_server.db.models import AuditLog
 from androidapm_server.db.session import get_session
@@ -85,7 +86,7 @@ async def create_session(
     )
     await session.commit()
     _set_session_cookies(response, issued.token, issued.csrf_token, issued.expires_at, settings)
-    _no_store(response)
+    no_store(response)
     return _session_response(request, principal, issued.expires_at, settings.environment)
 
 
@@ -98,7 +99,7 @@ async def get_session_state(
 ) -> WebSessionResponse:
     """Restore non-secret identity state after a page reload."""
     principal, claims = await authenticate_web_session(session, request, settings)
-    _no_store(response)
+    no_store(response)
     return _session_response(request, principal, claims.expires_at, settings.environment)
 
 
@@ -139,7 +140,7 @@ async def delete_session(
         httponly=False,
         samesite="strict",
     )
-    _no_store(response)
+    no_store(response)
 
 
 @ui_router.get("/assets/{asset_path:path}")
@@ -295,8 +296,3 @@ def _is_file_below(candidate: Path, root: Path) -> bool:
     except ValueError:
         return False
     return candidate.is_file()
-
-
-def _no_store(response: Response) -> None:
-    """Prevent browser or intermediary caching of scoped identity state."""
-    response.headers["Cache-Control"] = "private, no-store"

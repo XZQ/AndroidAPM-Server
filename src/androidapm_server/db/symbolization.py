@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -14,7 +13,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from androidapm_server.artifacts import ArtifactIdentity
+from androidapm_server.artifacts import BUILD_ID_PATTERN, SUPPORTED_ABIS, ArtifactIdentity
 from androidapm_server.constants import (
     ARTIFACT_STATUS_ACTIVE,
     ARTIFACT_TYPE_JAVA_MAPPING,
@@ -35,13 +34,11 @@ from androidapm_server.constants import (
 )
 from androidapm_server.db.leases import lease_claim_time, lease_write_time
 from androidapm_server.db.models import InboxEvent, SymbolArtifact, SymbolizationJob, utc_now
-from androidapm_server.domain import ApmEvent, IngestMetadata
+from androidapm_server.domain import ApmEvent, IdentityQuality, IngestMetadata
 from androidapm_server.symbolization import native_frames_for_job
 
 JAVA_CRASH_NAMES = frozenset({"java_crash"})
 NATIVE_CRASH_NAMES = frozenset({"native_crash", "tombstone_crash"})
-BUILD_ID_PATTERN = re.compile(r"^[0-9a-f]{8,128}$")
-SUPPORTED_ABIS = frozenset({"arm64-v8a", "armeabi-v7a", "x86_64", "x86"})
 MAX_SYMBOL_BACKOFF_SECONDS = 300
 SYMBOL_ARTIFACT_RECHECK_SECONDS = 60
 
@@ -259,7 +256,7 @@ def artifact_identity_for_job(job: SymbolizationJob) -> ArtifactIdentity | None:
     """Build the exact lookup identity, returning None instead of guessing missing fields."""
     inbox = job.inbox_event
     if (
-        inbox.release_identity_quality != "OCCURRENCE_BOUND"
+        inbox.release_identity_quality != IdentityQuality.OCCURRENCE_BOUND.value
         or not inbox.version_code
         or not inbox.app_build
         or not inbox.variant

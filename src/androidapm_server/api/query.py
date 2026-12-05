@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from androidapm_server.api.middleware import no_store
 from androidapm_server.config import Settings, get_settings
 from androidapm_server.constants import (
     MAX_IDENTIFIER_BYTES,
@@ -99,7 +100,7 @@ async def get_release_health(
         include_device_os=False,
         include_envelope_dims=False,
     )
-    _no_store(response)
+    no_store(response)
     return build_release_health(
         request.state.request_id,
         principal,
@@ -145,7 +146,7 @@ async def get_top_fingerprints(
         include_device_os=False,
         include_envelope_dims=False,
     )
-    _no_store(response)
+    no_store(response)
     return build_top_fingerprints(
         request.state.request_id,
         principal,
@@ -171,9 +172,7 @@ async def get_issue_detail(
     _reject_scope_parameters(request)
     principal = await authenticate_query_request(session, request, settings)
     _validate_window(from_ms, to_ms, settings)
-    validated_fingerprint = _optional_fingerprint(fingerprint)
-    if validated_fingerprint is None:  # pragma: no cover - the path always supplies a value
-        raise ApiError(400, "invalid_query_filter", "The fingerprint filter is invalid")
+    validated_fingerprint = _require_fingerprint(fingerprint)
     validated_fingerprint = await resolve_issue_fingerprint(
         session, principal, validated_fingerprint, from_ms, to_ms
     )
@@ -188,7 +187,7 @@ async def get_issue_detail(
         include_session=False,
         include_envelope_dims=False,
     )
-    _no_store(response)
+    no_store(response)
     return build_issue_detail(
         request.state.request_id,
         principal,
@@ -232,7 +231,7 @@ async def get_data_quality(
         device_os_presence_only=True,
         include_fingerprint=False,
     )
-    _no_store(response)
+    no_store(response)
     return build_data_quality(
         request.state.request_id,
         principal,
@@ -319,7 +318,7 @@ async def get_events(
         )
     )
     await session.commit()
-    _no_store(response)
+    no_store(response)
     return EventPageResponse(
         request_id=request.state.request_id,
         scope=scope_for(principal),
@@ -370,7 +369,7 @@ async def get_raw_event(
     symbolized_result = (
         event.symbolization_job.result_json if event.symbolization_job is not None else None
     )
-    _no_store(response)
+    no_store(response)
     return RawEventResponse(
         request_id=request.state.request_id,
         scope=scope_for(principal),
@@ -408,7 +407,7 @@ async def get_event_metadata(
     await session.commit()
     if event is None:
         raise ApiError(404, "event_not_found", "The event was not found")
-    _no_store(response)
+    no_store(response)
     return EventMetadataResponse(
         request_id=request.state.request_id,
         scope=scope_for(principal),
@@ -471,7 +470,7 @@ async def create_release_decision(
         )
     )
     await session.commit()
-    _no_store(response)
+    no_store(response)
     return decision_response(stored)
 
 
@@ -491,7 +490,7 @@ async def get_release_decisions(
     release_version = _optional_identifier(release_version, "releaseVersion", MAX_IDENTIFIER_BYTES)
     _validate_limit(limit, settings)
     decisions = await list_release_decisions(session, principal, release_version, limit)
-    _no_store(response)
+    no_store(response)
     return ReleaseDecisionListResponse(
         request_id=request.state.request_id,
         scope=scope_for(principal),
@@ -524,7 +523,7 @@ async def get_releases(
         ReleaseSummary(release_version=release_version, event_count=event_count)
         for release_version, event_count in rows
     ]
-    _no_store(response)
+    no_store(response)
     return ReleaseListResponse(
         request_id=request.state.request_id,
         scope=scope_for(principal),
@@ -574,13 +573,16 @@ def _optional_identifier(value: str | None, field: str, max_bytes: int) -> str |
     return _validate_identifier(value, field, max_bytes) if value is not None else None
 
 
-def _optional_fingerprint(value: str | None) -> str | None:
-    """Validate a canonical server fingerprint when present."""
-    if value is None:
-        return None
+def _require_fingerprint(value: str) -> str:
+    """Validate a canonical server fingerprint supplied as a route parameter."""
     if not FINGERPRINT_PATTERN.fullmatch(value):
         raise ApiError(400, "invalid_query_filter", "The fingerprint filter is invalid")
     return value
+
+
+def _optional_fingerprint(value: str | None) -> str | None:
+    """Validate a canonical server fingerprint when present."""
+    return _require_fingerprint(value) if value is not None else None
 
 
 def _reject_scope_parameters(request: Request) -> None:
@@ -620,8 +622,3 @@ def _audit(
             **details,
         },
     )
-
-
-def _no_store(response: Response) -> None:
-    """Prevent shared or browser caches from retaining scoped diagnostic data."""
-    response.headers["Cache-Control"] = "private, no-store"
