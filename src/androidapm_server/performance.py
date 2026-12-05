@@ -508,7 +508,11 @@ def build_performance(
     late_after_ms: int,
 ) -> PerformanceResponse:
     """Compare occurrence-bound releases with at most 24 minute-aligned buckets."""
-    eligible = [row for row in rows if row["release_identity_quality"] == "OCCURRENCE_BOUND"]
+    eligible = [
+        row
+        for row in rows
+        if row["release_identity_quality"] == IdentityQuality.OCCURRENCE_BOUND.value
+    ]
     current = [row for row in eligible if row["app_version"] == new_release]
     baseline = [row for row in eligible if row["app_version"] == baseline_release]
     current_by_event = _group_by_event(current)
@@ -563,7 +567,7 @@ def build_performance(
         if event_key in PERFORMANCE_EVENTS:
             key = f"{event_key[0]}/{event_key[1]}"
             counts[key] += 1
-            if row["release_identity_quality"] != "OCCURRENCE_BOUND":
+            if row["release_identity_quality"] != IdentityQuality.OCCURRENCE_BOUND.value:
                 excluded_counts[key] += 1
             else:
                 if row["app_version"] == new_release:

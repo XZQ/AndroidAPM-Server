@@ -22,7 +22,9 @@ import type { QueryFilters, WebSession } from "./types";
 const THEME_KEY = "androidapm-console-theme";
 const FILTERS_KEY = "androidapm-console-filters";
 
-const MAX_WINDOW_MS = 31 * 86_400_000;
+// Sanity bound for persisted filters only. The effective window policy is the server's
+// APM_QUERY_MAX_WINDOW_DAYS (configurable up to 366); the API rejects anything wider.
+const MAX_PERSISTED_WINDOW_MS = 366 * 86_400_000;
 
 /** Restores persisted filters, ignoring malformed or structurally stale payloads. */
 function restoreFilters(): QueryFilters {
@@ -46,7 +48,7 @@ function restoreFilters(): QueryFilters {
       Number.isFinite(parsed.toMs) &&
       parsed.fromMs > 0 &&
       parsed.toMs > parsed.fromMs &&
-      parsed.toMs - parsed.fromMs <= MAX_WINDOW_MS;
+      parsed.toMs - parsed.fromMs <= MAX_PERSISTED_WINDOW_MS;
     return {
       newRelease,
       baselineRelease,

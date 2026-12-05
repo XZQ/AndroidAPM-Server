@@ -12,7 +12,21 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from androidapm_server.config import Settings
-from androidapm_server.constants import EVIDENCE_EXPIRED, EVIDENCE_MISSING
+from androidapm_server.constants import (
+    EVIDENCE_EXPIRED,
+    EVIDENCE_MISSING,
+    INBOX_STATUS_AWAITING_SYMBOLS,
+    INBOX_STATUS_DEAD_LETTER,
+    INBOX_STATUS_DELIVERED,
+    INBOX_STATUS_PENDING,
+    INBOX_STATUS_PROCESSING,
+    SIGNAL_STATE_DELIVERED,
+    SIGNAL_STATE_PENDING,
+    SIGNAL_STATE_SKIPPED,
+    SYMBOL_STATUS_PENDING,
+    SYMBOL_STATUS_PROCESSING,
+    SYMBOL_STATUS_SYMBOLS_MISSING,
+)
 from androidapm_server.db.models import (
     AlertDelivery,
     AlertInstance,
@@ -26,8 +40,12 @@ from androidapm_server.errors import ApiError
 from androidapm_server.metrics import RETENTION_EVENTS, RETENTION_LAST_SUCCESS
 from androidapm_server.normalization import field_availability
 
-LIVE_STATUSES = ("pending", "processing", "awaiting_symbols")
-UNFINISHED_SYMBOL_STATUSES = ("pending", "processing", "symbols_missing")
+LIVE_STATUSES = (INBOX_STATUS_PENDING, INBOX_STATUS_PROCESSING, INBOX_STATUS_AWAITING_SYMBOLS)
+UNFINISHED_SYMBOL_STATUSES = (
+    SYMBOL_STATUS_PENDING,
+    SYMBOL_STATUS_PROCESSING,
+    SYMBOL_STATUS_SYMBOLS_MISSING,
+)
 CAPACITY_LOCK_ID = 0x41504D494E424F58
 MAINTENANCE_TIMEOUT_SECONDS = 10
 MAX_DEAD_LETTER_REQUEUE_LIMIT = 1_000
@@ -108,12 +126,12 @@ async def maintain_once(
                     ~unfinished,
                     or_(
                         and_(
-                            InboxEvent.status == "delivered",
+                            InboxEvent.status == INBOX_STATUS_DELIVERED,
                             terminal_time
                             <= observed - timedelta(days=settings.delivered_retention_days),
                         ),
                         and_(
-                            InboxEvent.status == "dead_letter",
+                            InboxEvent.status == INBOX_STATUS_DEAD_LETTER,
                             terminal_time
                             <= observed - timedelta(days=settings.dead_letter_retention_days),
                         ),
@@ -251,10 +269,36 @@ async def maintain_once(
                         },
                     )
                 )
+            # The audit trail is append-only per request, so it needs the same bounded
+            # cleanup as telemetry. The minimum retention is a compliance decision; the
+            # prune action is itself audited and never touches rows inside the window.
+            audit_cutoff = observed - timedelta(days=settings.audit_retention_days)
+            expired_audit = (
+                select(AuditLog.id)
+                .where(AuditLog.created_at <= audit_cutoff)
+                .order_by(AuditLog.id)
+                .limit(settings.retention_batch_size)
+            )
+            audit_ids = [row[0] for row in (await session.execute(expired_audit)).all()]
+            if audit_ids:
+                await session.execute(delete(AuditLog).where(AuditLog.id.in_(audit_ids)))
+                session.add(
+                    AuditLog(
+                        actor="worker:retention",
+                        action="audit.retention.prune",
+                        object_type="audit_logs",
+                        result="success",
+                        details_json={
+                            "count": len(audit_ids),
+                            "retention_days": settings.audit_retention_days,
+                        },
+                    )
+                )
             await session.commit()
     RETENTION_EVENTS.labels("raw_pruned").inc(len(rows))
     RETENTION_EVENTS.labels("quota_expired").inc(quota_deleted)
     RETENTION_EVENTS.labels("alert_history_pruned").inc(len(alert_ids))
+    RETENTION_EVENTS.labels("audit_expired").inc(len(audit_ids))
     RETENTION_LAST_SUCCESS.set(observed.timestamp())
     return len(rows), quota_deleted
 
@@ -293,7 +337,7 @@ async def requeue_dead_letters(
 
     conditions = [
         InboxEvent.tenant_id == tenant_id,
-        InboxEvent.status == "dead_letter",
+        InboxEvent.status == INBOX_STATUS_DEAD_LETTER,
         # Pruned dead letters no longer retain raw evidence and cannot be replayed safely.
         InboxEvent.raw_pruned_at.is_(None),
     ]
@@ -310,7 +354,7 @@ async def requeue_dead_letters(
 
     rows = list((await session.scalars(statement)).all())
     for row in rows:
-        row.status = "pending"
+        row.status = INBOX_STATUS_PENDING
         row.attempt_count = 0
         row.next_attempt_at = observed
         row.lease_owner = None
@@ -321,7 +365,9 @@ async def requeue_dead_letters(
         if row.export_signal_states_json:
             # Preserve signals already delivered or intentionally skipped to avoid duplicates.
             row.export_signal_states_json = {
-                signal: state if state in {"delivered", "skipped"} else "pending"
+                signal: state
+                if state in {SIGNAL_STATE_DELIVERED, SIGNAL_STATE_SKIPPED}
+                else SIGNAL_STATE_PENDING
                 for signal, state in row.export_signal_states_json.items()
             }
 

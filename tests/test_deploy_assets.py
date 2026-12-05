@@ -4,6 +4,8 @@ from pathlib import Path
 
 import yaml
 
+from androidapm_server.config import Settings
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -28,27 +30,33 @@ def test_compose_contains_separate_durable_runtime_components() -> None:
     assert "artifact-data:/var/lib/androidapm/artifacts" in services["symbolizer"]["volumes"]
 
 
-def test_compose_forwards_every_documented_alert_setting() -> None:
-    """Settings documented in .env.example must reach containers through compose.
+def test_compose_and_env_example_cover_every_tunable_setting() -> None:
+    """Every Settings knob must be discoverable in .env.example and reachable in compose.
 
     Regression: APM_ALERT_HISTORY_RETENTION_DAYS existed in Settings and docs but
     was absent from the compose environment anchor, so operators could not tune
-    alert retention in a Docker deployment without editing compose itself.
+    alert retention in a Docker deployment without editing compose itself. The
+    same gap later hid the OTLP timeout and worker/symbolizer retry bounds.
     """
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     environment = compose["services"]["gateway"]["environment"]
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
-    for name in (
-        "APM_LOG_LEVEL",
-        "APM_INGEST_ENABLED",
-        "APM_EXPORT_ENABLED",
-        "APM_ALERT_POLL_SECONDS",
-        "APM_NOTIFICATION_CHANNELS_JSON",
-        "APM_NOTIFICATION_MAX_ATTEMPTS",
-        "APM_ALERT_HISTORY_RETENTION_DAYS",
-    ):
-        assert name in environment, f"{name} is not forwarded to containers"
-        assert f"{name}=" in example, f"{name} is missing from .env.example"
+    for name in Settings.model_fields:
+        variable = f"APM_{name.upper()}"
+        assert variable in environment, f"{variable} is not forwarded to containers"
+        assert f"{variable}=" in example, f"{variable} is missing from .env.example"
+
+
+def test_signing_private_key_reaches_only_the_signing_service() -> None:
+    """Least privilege: workers/symbolizer/alerts/migrate must never receive the Ed25519 key."""
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    services = compose["services"]
+    signing = "APM_REMOTE_CONFIG_SIGNING_PRIVATE_KEY_B64"
+    assert signing in services["gateway"]["environment"]
+    for name in ("worker", "symbolizer", "alerts", "migrate", "postgres"):
+        assert signing not in services[name].get("environment", {}), name
+    # uvicorn must be told which peers may supply X-Forwarded-*; the default stays loopback.
+    assert "FORWARDED_ALLOW_IPS" in services["gateway"]["environment"]
 
 
 def test_container_drops_root_and_signoz_versions_are_pinned() -> None:

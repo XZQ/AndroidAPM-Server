@@ -5,21 +5,25 @@ from __future__ import annotations
 SYMBOLIZER_FINALIZE_MARGIN_SECONDS = 5
 EXPORT_FINALIZE_MARGIN_SECONDS = 5
 
-HEADER_SCHEMA_VERSION = "X-APM-Schema-Version"
-HEADER_APP_ID = "X-APM-App-Id"
-HEADER_ENVIRONMENT = "X-APM-Environment"
-HEADER_SDK_VERSION = "X-APM-SDK-Version"
-HEADER_APP_VERSION = "X-APM-App-Version"
-HEADER_APP_BUILD = "X-APM-App-Build"
+HEADER_SCHEMA_VERSION = "X-Apm-Schema-Version"
+HEADER_APP_ID = "X-Apm-App-Id"
+HEADER_ENVIRONMENT = "X-Apm-Environment"
+HEADER_SDK_VERSION = "X-Apm-SDK-Version"
+HEADER_APP_VERSION = "X-Apm-App-Version"
+HEADER_APP_BUILD = "X-Apm-App-Build"
 HEADER_BATCH_ID = "X-Apm-Batch-Id"
 HEADER_EVENT_COUNT = "X-Apm-Event-Count"
-HEADER_VERSION_CODE = "X-APM-Version-Code"
-HEADER_VARIANT = "X-APM-Variant"
-HEADER_ABI = "X-APM-ABI"
-HEADER_BUILD_ID = "X-APM-Build-Id"
-HEADER_CHECKSUM_SHA256 = "X-APM-Checksum-SHA256"
+HEADER_VERSION_CODE = "X-Apm-Version-Code"
+HEADER_VARIANT = "X-Apm-Variant"
+HEADER_ABI = "X-Apm-ABI"
+HEADER_BUILD_ID = "X-Apm-Build-Id"
+HEADER_CHECKSUM_SHA256 = "X-Apm-Checksum-SHA256"
 HEADER_REQUEST_ID = "X-Request-Id"
-HEADER_INSTALLATION_ID = "X-APM-Installation-Id"
+HEADER_INSTALLATION_ID = "X-Apm-Installation-Id"
+
+# Deployment labels that are reachable by untrusted clients. Local/test labels are the
+# only ones exempt from production-grade Web session and signing-key requirements.
+EXTERNAL_ENVIRONMENTS = frozenset({"production", "staging"})
 
 SCHEMA_VERSION_V1 = "1"
 SCHEMA_VERSION_V2 = "2"
@@ -59,6 +63,12 @@ INBOX_STATUS_PROCESSING = "processing"
 INBOX_STATUS_DELIVERED = "delivered"
 INBOX_STATUS_DEAD_LETTER = "dead_letter"
 INBOX_STATUS_AWAITING_SYMBOLS = "awaiting_symbols"
+
+SIGNAL_STATE_PENDING = "pending"
+SIGNAL_STATE_DELIVERED = "delivered"
+SIGNAL_STATE_FAILED = "failed"
+SIGNAL_STATE_SKIPPED = "skipped"
+SIGNAL_STATE_NOT_APPLICABLE = "not_applicable"
 
 CI_SCOPE_ARTIFACT_WRITE = "artifact:write"
 
@@ -110,6 +120,16 @@ QUERY_RELEASE_DECISIONS = frozenset(
 )
 
 MAX_RELEASE_VERSIONS = 50
+
+EVENT_FAMILIES: dict[tuple[str, str], str] = {
+    ("crash", "java_crash"): "JAVA_CRASH",
+    ("crash", "native_crash"): "NATIVE_CRASH",
+    ("crash", "tombstone_crash"): "NATIVE_TOMBSTONE",
+    ("anr", "anr_detected"): "ANR",
+    ("crash", "app_exit"): "APP_EXIT",
+    ("core", "sdk_health"): "SDK_HEALTH",
+    ("core", "session_start"): "SESSION_START",
+}
 
 QUERY_RAW_PURPOSES = frozenset(
     {

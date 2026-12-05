@@ -10,8 +10,8 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from androidapm_server.auth import PASSWORD_HASHER
-from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, dummy_argon2_hash
+from androidapm_server.auth import PASSWORD_HASHER, parse_prefixed_bearer
+from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, verify_dummy_secret
 from androidapm_server.constants import QUERY_ROLE_ADMIN, QUERY_ROLE_INVESTIGATOR, QUERY_ROLES
 from androidapm_server.db.models import QueryKey, Tenant
 from androidapm_server.errors import ApiError
@@ -51,7 +51,7 @@ async def authenticate_query_key(
     key_id, secret = _parse_query_bearer(authorization)
     row = await _load_query_key(session, key_id)
     if row is None:
-        await _verify_dummy(secret)
+        await verify_dummy_secret(secret)
         raise _invalid_query_credential()
     query_key, tenant = row
     try:
@@ -127,20 +127,10 @@ def require_admin(principal: QueryPrincipal) -> None:
 
 def _parse_query_bearer(authorization: str | None) -> tuple[str, str]:
     """Parse a versioned Query Bearer key without accepting other key audiences."""
-    if authorization is None or len(authorization) > 256 or not authorization.startswith("Bearer "):
+    parsed = parse_prefixed_bearer(authorization, QUERY_KEY_PREFIX)
+    if parsed is None:
         raise _invalid_query_credential()
-    parts = authorization.removeprefix("Bearer ").split(QUERY_KEY_SEPARATOR, maxsplit=2)
-    if len(parts) != 3 or parts[0] != QUERY_KEY_PREFIX or not parts[1] or not parts[2]:
-        raise _invalid_query_credential()
-    return parts[1], parts[2]
-
-
-async def _verify_dummy(secret: str) -> None:
-    """Narrow timing differences when an unknown Query key id is supplied."""
-    try:
-        await HASH_VERIFIER.verify(PASSWORD_HASHER.verify, dummy_argon2_hash(), secret)
-    except (InvalidHashError, VerificationError, VerifyMismatchError):
-        pass
+    return parsed
 
 
 def _invalid_query_credential() -> ApiError:

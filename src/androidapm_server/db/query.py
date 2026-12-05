@@ -415,7 +415,10 @@ async def get_scoped_event(
         InboxEvent.environment == principal.environment,
         InboxEvent.event_id == event_id,
     )
-    return cast(InboxEvent | None, await session.scalar(statement))
+    return cast(
+        InboxEvent | None,
+        (await _execute_bounded(session, statement)).scalar_one_or_none(),
+    )
 
 
 async def list_release_decisions(
@@ -435,7 +438,7 @@ async def list_release_decisions(
     statement = statement.order_by(
         ReleaseDecision.created_at.desc(), ReleaseDecision.id.desc()
     ).limit(limit)
-    return list((await session.execute(statement)).scalars().all())
+    return list((await _execute_bounded(session, statement)).scalars().all())
 
 
 def _scope_window_predicates(

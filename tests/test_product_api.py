@@ -538,6 +538,39 @@ async def test_p95_alert_filters_by_event_and_isolated_budget_preserves_sibling_
     assert by_name["Crash Count"]["state"] == "FIRING"
 
 
+async def test_manual_evaluate_isolates_budget_blocked_p95_like_the_background_loop(
+    product: Any,
+) -> None:
+    """The admin trigger must not roll back sibling count rules on one blocked p95 window."""
+    client, factory, keys, settings = product
+    settings.query_max_rows = 2
+    for rule in (
+        {"name": "Crash Count", "metric": "crash.count", "threshold": 0, "windowSeconds": 3600},
+        {
+            "name": "Launch P95",
+            "metric": "launch.cold_start.launchDurationMs.p95",
+            "threshold": 100,
+            "windowSeconds": 3600,
+        },
+    ):
+        created = await client.post("/v1/alerts/rules", json=rule, headers=auth(keys))
+        assert created.status_code == 201
+    await emit(factory, values=[{"launchDurationMs": 120}] * 3)
+    await emit(
+        factory,
+        module="crash",
+        name="java_crash",
+        values=[{"stackTrace": "at app.fn(Main.kt:1)"}],
+    )
+    response = await client.post("/v1/alerts/evaluate", headers=auth(keys))
+    assert response.status_code == 200
+    assert response.json() == {"evaluated": 1}
+    state = (await client.get("/v1/alerts", headers=auth(keys))).json()
+    by_name = {rule["name"]: rule for rule in state["rules"]}
+    assert by_name["Crash Count"]["state"] == "FIRING"
+    assert by_name["Launch P95"]["state"] == "NO_DATA"
+
+
 async def test_alerts_read_tolerates_malformed_channels_and_edit_resets_sample_count(
     product: Any,
 ) -> None:
@@ -980,3 +1013,31 @@ async def test_dead_letter_requeue_rejects_empty_or_blank_event_ids(product: Any
     assert row is not None
     assert row.status == "dead_letter"
     assert row.attempt_count == 4
+
+
+async def test_cli_requeue_dead_letters_uses_the_shared_session_factory(
+    product: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The admin CLI wrapper must call the zero-argument cached session factory."""
+    _, factory, _, settings = product
+    await emit(factory, module="crash", name="java_crash", values=[{"stackTrace": "at a.B(C:1)"}])
+    async with factory() as session:
+        await session.execute(update(InboxEvent).values(status="dead_letter", attempt_count=4))
+        await session.commit()
+    monkeypatch.setattr(admin, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(admin, "get_settings", lambda: settings)
+    count = await admin.requeue_dead_letters(
+        argparse.Namespace(
+            tenant_id="a",
+            actor="operator",
+            app_id="app",
+            environment="local",
+            event_ids=None,
+            limit=10,
+        )
+    )
+    assert count == 1
+    async with factory() as session:
+        row = await session.scalar(select(InboxEvent))
+    assert row is not None
+    assert row.status == "pending"

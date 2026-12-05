@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from androidapm_server.api.ingest import _required_header
 from androidapm_server.artifacts import (
+    BUILD_ID_PATTERN,
+    SUPPORTED_ABIS,
     ArtifactIdentity,
     LocalArtifactStore,
     StagedArtifact,
@@ -42,8 +44,6 @@ from androidapm_server.errors import ApiError
 router = APIRouter(prefix="/v1/artifacts", tags=["artifacts"])
 
 SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-BUILD_ID_PATTERN = re.compile(r"^[0-9a-f]{8,128}$")
-SUPPORTED_ABIS = frozenset({"arm64-v8a", "armeabi-v7a", "x86_64", "x86"})
 JAVA_MAPPING_CONTENT_TYPES = frozenset({"text/plain", "application/octet-stream"})
 NATIVE_ELF_CONTENT_TYPES = frozenset({"application/x-elf", "application/octet-stream"})
 

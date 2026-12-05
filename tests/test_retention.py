@@ -24,6 +24,7 @@ from androidapm_server.errors import ApiError
 from androidapm_server.identity import InstallationHmacKeyRing
 from androidapm_server.query import build_issue_detail, field_states
 from androidapm_server.query_auth import QueryPrincipal
+from androidapm_server.timeutil import as_utc
 
 
 def test_capacity_raw_byte_sum_has_covering_partial_index() -> None:
@@ -298,5 +299,56 @@ async def test_retention_preserves_weighted_scene_coverage_and_field_availabilit
             assert sdk.sdk_emit_count == 1 and sdk.sdk_drop_count == 0 and sdk.sdk_drop_rate == 0.0
             assert rows["health"].normalized_json["registered_fields"]["queueSize"] == 0
         assert await maintain_once(factory, Settings(_env_file=None), now) == (0, 0)
+    finally:
+        await engine.dispose()
+
+
+async def test_audit_trail_retention_is_bounded_audited_and_keeps_recent_rows() -> None:
+    """Audit rows grow per request, so they need the same bounded cleanup as telemetry."""
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    now = datetime.now(UTC)
+    settings = Settings(_env_file=None, audit_retention_days=30, retention_batch_size=2)
+    async with factory() as session:
+        for index in range(5):
+            session.add(
+                AuditLog(
+                    tenant_id="tenant",
+                    actor="query-key:old",
+                    action="query.events.list",
+                    object_type="event_page",
+                    result="success",
+                    created_at=now - timedelta(days=40),
+                    details_json={"index": index},
+                )
+            )
+        session.add(
+            AuditLog(
+                tenant_id="tenant",
+                actor="query-key:recent",
+                action="credential.create",
+                object_type="query_key",
+                result="success",
+                created_at=now - timedelta(days=1),
+            )
+        )
+        await session.commit()
+    try:
+        assert await maintain_once(factory, settings, now) == (0, 0)
+        async with factory() as session:
+            remaining = (await session.scalars(select(AuditLog))).all()
+        # One bounded batch removes two expired rows and records its own prune action.
+        assert len(remaining) == 5
+        assert sum(row.action == "audit.retention.prune" for row in remaining) == 1
+        assert any(row.actor == "query-key:recent" for row in remaining)
+        for _ in range(3):
+            await maintain_once(factory, settings, now)
+        async with factory() as session:
+            final = (await session.scalars(select(AuditLog))).all()
+        assert not any(as_utc(row.created_at) <= now - timedelta(days=30) for row in final)
+        assert any(row.actor == "query-key:recent" for row in final)
+        assert sum(row.action == "audit.retention.prune" for row in final) == 3
     finally:
         await engine.dispose()

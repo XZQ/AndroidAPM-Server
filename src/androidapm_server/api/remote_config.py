@@ -20,6 +20,7 @@ from androidapm_server.constants import (
 from androidapm_server.db.models import RemoteConfigVersion, Tenant
 from androidapm_server.db.session import get_session
 from androidapm_server.remote_config import SignedConfig, rollout_includes
+from androidapm_server.timeutil import as_utc
 
 router = APIRouter(prefix="/v1", tags=["remote-config"])
 
@@ -67,8 +68,8 @@ async def get_remote_config(
         )
     signed = SignedConfig(
         config.revision,
-        _aware(config.issued_at),
-        _aware(config.expires_at),
+        as_utc(config.issued_at),
+        as_utc(config.expires_at),
         config.rollout_basis_points,
         config.payload_json,
         config.key_id,
@@ -79,8 +80,3 @@ async def get_remote_config(
         content=content,
         headers={"ETag": etag, "Cache-Control": "private, no-cache"},
     )
-
-
-def _aware(value: datetime) -> datetime:
-    """Restore UTC tzinfo for SQLite tests while PostgreSQL returns aware values."""
-    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)

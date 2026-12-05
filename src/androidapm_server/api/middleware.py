@@ -14,6 +14,11 @@ from androidapm_server.constants import HEADER_REQUEST_ID
 logger = structlog.get_logger(__name__)
 
 
+def no_store(response: Response) -> None:
+    """Prevent shared or browser caches from retaining scoped diagnostic data."""
+    response.headers["Cache-Control"] = "private, no-store"
+
+
 async def request_context_middleware(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],

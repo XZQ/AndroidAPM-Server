@@ -18,7 +18,7 @@ from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTrace
 from androidapm_server.constants import RETRY_AFTER_MAX_SECONDS
 
 OTLP_CONTENT_TYPE = "application/x-protobuf"
-RETRYABLE_STATUS_CODES = frozenset({408, 429, 502, 503, 504})
+RETRYABLE_STATUS_CODES = frozenset({408, 429})
 MAX_OTLP_RESPONSE_BYTES = 65_536
 RESPONSE_TYPES = {
     "logs": (ExportLogsServiceResponse, "rejected_log_records"),

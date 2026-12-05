@@ -50,7 +50,7 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 
 2026-11-15 现状（覆盖上文所有历史基线）：唯一分支 `main`；十版 migration head `20261115_0010`；服务端 Normalization v4 / 243 数值字段 / 66 事件 / 29 固定类别；SDK 仍为 V4。云端 HTTPS 服务已上线运行，但部署配置未回收、SigNoz/备份/SSO/真机等现场验收仍未完成。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2026-11-15 条目为准，运行事实与待办见 `docs/13-云端运行环境.md`。上文 2026-09-12 的 55 files / 204 tests / 12 docs / 18 Vitest / 七版等数字均为历史基线，不代表当前状态。
 
-2026-11-29 现状（覆盖上文）：仓库与首尔云端线上均已运行 `94abea0`（迁移 head `20261126_0011`，十一版，`ix_inbox_scope_status`/`ix_symbol_job_tenant_status` 索引已在云端 PG 落库；运行时 env=staging、export=false）；部署配置已回收（docs/13 第 0 节），本机具备 SSH 通道，已完成首次异地 pg_dump 拉取与临时库 pg_restore 演练，以及首次真机 Strict V3 全链路 E2E 实测（Xiaomi `22041216UC` / Android 14 → 首尔 `94abea0`，97 条 V3 事件 / 15 模块 / 29 事件族 / 88 项性能指标与公网全接口闭环）。数值契约 **246**（66 事件 / 29 固定类别）；客户端 65 固定事件全覆盖。当前验证以 `docs/PROJECT_HANDOFF.md` 最新条目为准。
+2026-11-29 现状（覆盖上文）：首尔云端线上运行 `94abea0`（迁移 head `20261126_0011`，十一版，`ix_inbox_scope_status`/`ix_symbol_job_tenant_status` 索引已在云端 PG 落库；运行时 env=staging、export=false）；仓库 HEAD 已前进至 `56173cc`（代码提交 `447bdc3`，远端 CI 全绿但**尚未部署**，线上仍为 `94abea0`）。部署配置已回收（docs/13 第 0 节），本机具备 SSH 通道，已完成首次异地 pg_dump 拉取与临时库 pg_restore 演练，以及首次真机 Strict V3 全链路 E2E 实测（Xiaomi `22041216UC` / Android 14 → 首尔 `94abea0`，97 条 V3 事件 / 15 模块 / 29 事件族 / 88 项性能指标与公网全接口闭环）。数值契约 **246**（66 事件 / 29 固定类别）；客户端 65 固定事件全覆盖。当前验证以 `docs/PROJECT_HANDOFF.md` 最新条目为准。
 
 ## Non-negotiable invariants
 
@@ -73,7 +73,7 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 - V2 resource/build values remain upload-batch declarations and must stay `BATCH_DECLARED`; V3 occurrence values are frozen into each durable Android event and stored as `OCCURRENCE_BOUND`.
 - Known V2/V3 installation and optional V3 session plaintext must never enter payloads, logs, OTLP, queries or audits. Separate HMAC domains retain tenant scope and original key versions for replay; absent new optional keys never change legacy V3 payload hashes.
 - Query credentials own immutable tenant/app/environment scope. Request parameters/cursors never widen scope; viewer is L0-only, investigator/admin may read L1/L2 and record decisions, and only independently provisioned admin may manage keys/configs/alerts. Existing keys never acquire admin rights automatically.
-- Browsers never persist raw `apmq1` credentials. Production Web sessions require HTTPS Secure cookies, a dedicated signing key, database revocation checks, and CSRF on ambient-cookie writes. The `environment` returned by `/v1/web/session` is a non-secret runtime deployment label used only for UI evidence warnings; it is never an authorization input and is distinct from the fixed Query Key data scope.
+- Browsers never persist raw `apmq1` credentials. Web sessions on externally reachable deployments (`EXTERNAL_ENVIRONMENTS`: production and staging) require HTTPS Secure cookies, a dedicated signing key of at least 32 bytes, database revocation checks, and CSRF on ambient-cookie writes. The `environment` returned by `/v1/web/session` is a non-secret runtime deployment label used only for UI evidence warnings; it is never an authorization input and is distinct from the fixed Query Key data scope.
 
 ## Engineering rules
 

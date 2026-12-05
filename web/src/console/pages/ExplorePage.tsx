@@ -51,7 +51,7 @@ export function ExplorePage() {
         <label>模块<input value={module} onChange={(event) => setModule(event.target.value)} placeholder="例如 crash" /></label>
         <label>事件名<input value={name} onChange={(event) => setName(event.target.value)} placeholder="例如 java_crash" /></label>
         <button className="console-button primary" type="submit"><Search size={15} /> 查询</button>
-        <span>时间窗最多 31 天，结果使用 HMAC 游标</span>
+        <span>时间窗上限由服务端配置，结果使用 HMAC 游标</span>
       </form>
       {page === null && loading ? <LoadingPanel label="正在检索事件…" /> : null}
       {error !== null ? <ErrorPanel message={error} onRetry={() => void load()} /> : null}

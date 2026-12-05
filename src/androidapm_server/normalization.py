@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from androidapm_server.constants import (
+    EVENT_FAMILIES,
     EVIDENCE_AVAILABLE,
     EVIDENCE_EXPIRED,
     MAX_FUTURE_SKEW_SECONDS,
@@ -290,15 +291,7 @@ def normalize_event(
 
 def _event_family(event: ApmEvent) -> str:
     """Return the exact product family without equating all crash-module events."""
-    return {
-        ("crash", "java_crash"): "JAVA_CRASH",
-        ("crash", "native_crash"): "NATIVE_CRASH",
-        ("crash", "tombstone_crash"): "NATIVE_TOMBSTONE",
-        ("anr", "anr_detected"): "ANR",
-        ("crash", "app_exit"): "APP_EXIT",
-        ("core", "sdk_health"): "SDK_HEALTH",
-        ("core", "session_start"): "SESSION_START",
-    }.get((event.module, event.name), "UNREGISTERED")
+    return EVENT_FAMILIES.get((event.module, event.name), "UNREGISTERED")
 
 
 def _incident_fingerprint(

@@ -18,11 +18,11 @@ from androidapm_server.alerts import (
     ALERT_RULE_LIMIT,
     AlertRuleInput,
     alert_metric_catalog,
-    as_utc,
     configured_channels,
-    evaluate_scope,
+    evaluate_scope_report,
     rule_json,
 )
+from androidapm_server.api.middleware import no_store
 from androidapm_server.api.query import (
     _audit,
     _reject_scope_parameters,
@@ -33,7 +33,7 @@ from androidapm_server.auth import generate_ingest_key
 from androidapm_server.auth_budget import HASH_VERIFIER
 from androidapm_server.ci_auth import generate_ci_key
 from androidapm_server.config import Settings, get_settings
-from androidapm_server.constants import MAX_IDENTIFIER_BYTES
+from androidapm_server.constants import CI_SCOPE_ARTIFACT_WRITE, MAX_IDENTIFIER_BYTES
 from androidapm_server.db.maintenance import (
     MAX_DEAD_LETTER_REQUEUE_LIMIT,
     requeue_dead_letters,
@@ -61,6 +61,7 @@ from androidapm_server.performance_catalog import PERFORMANCE_BY_ID
 from androidapm_server.query import QueryModel, scope_for
 from androidapm_server.query_auth import QueryPrincipal, generate_query_key, require_admin
 from androidapm_server.remote_config import sign_config
+from androidapm_server.timeutil import as_utc
 from androidapm_server.web_auth import authenticate_query_request
 
 router = APIRouter(tags=["product"])
@@ -94,7 +95,7 @@ async def _principal(
     )
     if admin:
         require_admin(principal)
-    response.headers["Cache-Control"] = "private, no-store"
+    no_store(response)
     return principal
 
 
@@ -104,6 +105,16 @@ def _scope(model: Any, principal: QueryPrincipal) -> tuple[Any, ...]:
         model.app_id == principal.app_id,
         model.environment == principal.environment,
     )
+
+
+def _key_scope(model: Any, principal: QueryPrincipal, kind: str) -> tuple[Any, ...]:
+    """CI keys are app-scoped without an environment; every other kind is fully scoped."""
+    if kind == "ci":
+        return (
+            model.tenant_id == principal.tenant_id,
+            model.app_id == principal.app_id,
+        )
+    return _scope(model, principal)
 
 
 async def _tenant_lock(session: AsyncSession, principal: QueryPrincipal) -> None:
@@ -379,10 +390,18 @@ async def evaluate_alerts(
 ) -> dict[str, int]:
     """Run the same persisted evaluator manually, with CSRF and an audit trail."""
     principal = await _principal(request, response, session, settings, admin=True)
-    count = await evaluate_scope(session, settings, principal)
+    # Sibling rules survive one budget-blocked p95 window exactly as in the background
+    # loop, but an operator whose whole scope was blocked must still see the budget error.
+    evaluated, budget_blocked = await evaluate_scope_report(
+        session, settings, principal, isolate_budget_errors=True
+    )
+    if budget_blocked and not evaluated:
+        raise ApiError(
+            422, "query_row_limit", "Reduce the time window; no alert rule could be evaluated"
+        )
     _record(session, principal, request, "alert.evaluate", "alert_scope", principal.app_id)
     await session.commit()
-    return {"evaluated": count}
+    return {"evaluated": evaluated}
 
 
 @router.post("/v1/alerts/instances/{instance_id}/acknowledge")
@@ -551,14 +570,7 @@ async def list_keys(
     principal = await _principal(request, response, session, settings, admin=True)
     items: list[dict[str, Any]] = []
     for kind, model in (("query", QueryKey), ("ingest", IngestKey), ("ci", CiKey)):
-        predicates = (
-            _scope(model, principal)
-            if kind != "ci"
-            else (
-                model.tenant_id == principal.tenant_id,
-                model.app_id == principal.app_id,
-            )
-        )
+        predicates = _key_scope(model, principal, kind)
         keys = (
             (
                 await _execute_bounded(
@@ -597,14 +609,7 @@ async def create_key(
     principal = await _principal(request, response, session, settings, admin=True)
     await _tenant_lock(session, principal)
     model = KEY_MODELS[input.kind]
-    predicates = (
-        _scope(model, principal)
-        if input.kind != "ci"
-        else (
-            model.tenant_id == principal.tenant_id,
-            model.app_id == principal.app_id,
-        )
-    )
+    predicates = _key_scope(model, principal, input.kind)
     count = await session.scalar(
         select(func.count()).select_from(model).where(*predicates, model.active.is_(True))
     )
@@ -621,7 +626,7 @@ async def create_key(
         "expires_at": datetime.now(UTC) + timedelta(days=input.expires_days),
     }
     if input.kind == "ci":
-        common["scopes_json"] = ["artifact:write"]
+        common["scopes_json"] = [CI_SCOPE_ARTIFACT_WRITE]
     else:
         common["environment"] = principal.environment
         if input.kind == "query":
@@ -659,14 +664,7 @@ async def revoke_key(
         raise ApiError(409, "current_key_revoke", "Sign in with another admin key before revoking")
     await _tenant_lock(session, principal)
     model = KEY_MODELS[kind]
-    predicates = (
-        _scope(model, principal)
-        if kind != "ci"
-        else (
-            model.tenant_id == principal.tenant_id,
-            model.app_id == principal.app_id,
-        )
-    )
+    predicates = _key_scope(model, principal, kind)
     row = cast(
         QueryKey | IngestKey | CiKey | None,
         await session.scalar(select(model).where(*predicates, model.key_id == key_id)),

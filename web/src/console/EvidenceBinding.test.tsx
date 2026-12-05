@@ -8,7 +8,7 @@ import { ReleasesPage } from "./pages/ReleasesPage";
 import { defaultFilters } from "./context";
 
 const scope = { tenantId: "test", appId: "app", environment: "test" };
-const session = { requestId: "session", scope, role: "investigator" as const, expiresAtMs: 1_800_000_000_000 };
+const session = { requestId: "session", scope, role: "investigator" as const, expiresAtMs: 1_800_000_000_000, environment: "test" };
 const handleFailure = (_caught: unknown, fallback: string) => fallback;
 
 function Host() {
@@ -28,7 +28,7 @@ function mount(path: string) {
 }
 
 function health(release: string, crashes: number) {
-  const metrics = Object.fromEntries(["javaCrashEvents", "anrEvents", "affectedInstallations", "activeInstallations", "affectedInstallationRatio"].map((name) => [name, { value: crashes }]));
+  const metrics = Object.fromEntries(["javaCrashEvents", "nativeCrashEvents", "nativeTombstoneEvents", "anrEvents", "affectedInstallations", "activeInstallations", "affectedInstallationRatio"].map((name) => [name, { value: crashes }]));
   return { requestId: release, scope, window: { fromMs: 1000, toMs: 2000 }, newRelease: { releaseVersion: release, state: "PRESENT", metrics }, baselineRelease: { state: "PRESENT" } };
 }
 

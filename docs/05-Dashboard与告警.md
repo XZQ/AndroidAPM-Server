@@ -95,6 +95,8 @@
 
 2026-10-13 扩展 API：`GET /v1/query/performance`、`/v1/alerts` 及规则/评估/静默/确认操作、`/v1/manage/settings`、`/keys`、`/configs`、`/audit`。admin 继承 investigator 读取与决策权限，管理写入必须有 admin 和 cookie CSRF；既有凭据不会自动提升权限。配置回滚以旧内容签名发布新 revision。告警统计上报观测，空数据不等于恢复；Webhook 仅由服务端配置目的地，浏览器只见渠道别名。
 
+2026-11-29 扩展 API：investigator-only `GET /v1/query/traces` 与 `/v1/query/traces/{trace_id}`（手动 Trace 统计与窗口内 Span 关系）；admin-only `POST /v1/manage/dead-letters/requeue`（固定 scope、CSRF、同事务审计，拒绝已清理原文的记录）。
+
 每个查询还必须声明：
 
 - exact `module/name/field` 事件集，raw/aggregated 是否允许；
@@ -113,7 +115,7 @@
 | P0 | 新版本是否引入 Crash/ANR 回归？ | `java_crash`, `anr_detected`, occurrence-bound release identity、HMAC installation、`core/sdk_health` | 事件数、受影响安装、活跃安装、比率、样本与质量、版本差异 | 当前 V2 batch version 仅供受控 fixture；不把普通 `app_exit` 算 Crash；无 session 不算 session-free |
 | P0 | 这个问题是什么、影响谁？ | exact event、raw stack、symbol job、HMAC installation | 稳定指纹、首次/最近、版本、scene/process、原始/符号化栈 | `metadata_missing`/`symbols_missing` 显式；不覆盖 raw |
 | P0 | 为什么这里没有数据？ | SDK health、protocol/identity coverage、Gateway/Inbox/OTLP health | 端上丢弃、链路积压、字段缺失、未接线/未知的分层判断 | 无事件不自动等于 0 或未接线 |
-| P1 | 启动/帧/网络是否回归？ | launch/fps/network exact fields | P50/P90/P99、版本/scene/endpoint 对比、样本与阈值 | raw/aggregated 不混算；endpoint 先模板化 |
+| P1 | 启动/帧/网络是否回归？ | launch/fps/network exact fields | P50/P75/P95、版本/scene/endpoint 对比、样本与阈值 | raw/aggregated 不混算；endpoint 先模板化 |
 | P1 | 内存/GC/线程/IO 等哪里异常？ | 注册事件目录与 availability 字段 | finding 趋势、受控维度和原始详情 | API 不可用字段不填 0；手动接线显示 coverage unknown |
 | P0 Ops | 数据面是否健康？ | Prometheus + inbox/job state + OTLP outcome | ACK/可见延迟、积压、失败率、租约和 dead letter | 用 received time 诊断管线，不与 event time 混用 |
 

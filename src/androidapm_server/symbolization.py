@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from androidapm_server.artifacts import SUPPORTED_ABI_BY_MACHINE
+from androidapm_server.artifacts import BUILD_ID_PATTERN, SUPPORTED_ABIS
 from androidapm_server.constants import (
     SYMBOL_JOB_JAVA,
     SYMBOL_JOB_NATIVE,
@@ -26,7 +26,6 @@ from androidapm_server.db.models import SymbolArtifact, SymbolizationJob
 from androidapm_server.domain import NativeFrameIdentity
 
 NATIVE_FRAME_PATTERN = re.compile(r"(?m)^\s*#\d+\s+pc\s+([0-9a-fA-F]+)\s+(\S+)([^\n]*)$")
-NATIVE_BUILD_ID_PATTERN = re.compile(r"^[0-9a-f]{8,128}$")
 NATIVE_INLINE_BUILD_ID = re.compile(r"\(BuildId:\s*([0-9a-fA-F]+)\)")
 MAX_NATIVE_FRAMES = 256
 MAX_TOOL_OUTPUT_BYTES = 1 * 1_024 * 1_024
@@ -127,8 +126,8 @@ def native_frames_for_job(job: SymbolizationJob) -> tuple[NativeFrameIdentity, .
         build_id = frame.module_build_id.lower()
         inline = NATIVE_INLINE_BUILD_ID.search(suffix)
         if (
-            frame.abi not in SUPPORTED_ABI_BY_MACHINE.values()
-            or not NATIVE_BUILD_ID_PATTERN.fullmatch(build_id)
+            frame.abi not in SUPPORTED_ABIS
+            or not BUILD_ID_PATTERN.fullmatch(build_id)
             or frame.module_relative_pc > 2**64 - 1
             or int(pc, 16) != frame.module_relative_pc
             or PurePosixPath(module.replace("\\", "/")).name != frame.module_name

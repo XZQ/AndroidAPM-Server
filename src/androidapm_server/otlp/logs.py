@@ -24,6 +24,7 @@ from opentelemetry.proto.logs.v1.logs_pb2 import (
 from opentelemetry.proto.resource.v1.resource_pb2 import Resource
 
 from androidapm_server.db.models import InboxEvent
+from androidapm_server.domain import IdentityQuality
 
 SCOPE_NAME = "androidapm-server"
 SCOPE_VERSION = "0.1.0"
@@ -41,7 +42,9 @@ def build_logs_request(events: Iterable[InboxEvent]) -> ExportLogsServiceRequest
     """Build one OTLP request grouped by stable resource identity."""
     grouped: dict[tuple[str, ...], list[InboxEvent]] = defaultdict(list)
     for event in events:
-        occurrence_release = event.release_identity_quality == "OCCURRENCE_BOUND"
+        occurrence_release = (
+            event.release_identity_quality == IdentityQuality.OCCURRENCE_BOUND.value
+        )
         event_resource_key = (
             event.tenant_id,
             event.app_id,

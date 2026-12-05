@@ -233,17 +233,20 @@ async def test_web_shell_has_security_headers_and_assets_are_immutable(
 
 
 def test_production_settings_require_secure_cookie_and_strong_session_key() -> None:
-    with pytest.raises(ValueError, match="secure cookies"):
-        Settings(
-            _env_file=None, environment="production", web_session_hmac_key_b64=TEST_WEB_KEY_B64
-        )
-    with pytest.raises(ValueError, match="at least 32 bytes"):
-        Settings(
-            _env_file=None,
-            environment="production",
-            web_session_cookie_secure=True,
-            web_session_hmac_key_b64=base64.b64encode(b"short").decode(),
-        )
+    for label in ("production", "staging"):
+        with pytest.raises(ValueError, match="secure Web session cookies"):
+            Settings(
+                _env_file=None,
+                environment=label,
+                web_session_hmac_key_b64=TEST_WEB_KEY_B64,
+            )
+        with pytest.raises(ValueError, match="at least 32 bytes"):
+            Settings(
+                _env_file=None,
+                environment=label,
+                web_session_cookie_secure=True,
+                web_session_hmac_key_b64=base64.b64encode(b"short").decode(),
+            )
 
 
 def _session_settings() -> Settings:

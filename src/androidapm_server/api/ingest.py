@@ -43,7 +43,7 @@ from androidapm_server.db.session import get_session
 from androidapm_server.db.symbolization import enqueue_symbolization_jobs
 from androidapm_server.domain import IdentityQuality, IngestAck, IngestMetadata
 from androidapm_server.errors import ApiError
-from androidapm_server.identity import InstallationHmacKeyRing
+from androidapm_server.identity import InstallationHmacKeyRing, load_key_ring
 from androidapm_server.metrics import INGEST_ACK_SECONDS, INGEST_EVENTS, INGEST_REQUESTS
 from androidapm_server.protocol import decode_batch, decode_envelope_v2, decode_envelope_v3
 from androidapm_server.protocol.compression import decompress_gzip_bounded
@@ -360,7 +360,7 @@ def _validate_versioned_request_headers(
 def _installation_key_ring(settings: Settings) -> InstallationHmacKeyRing:
     """Load the versioned pseudonymization keys without exposing secret configuration."""
     try:
-        return InstallationHmacKeyRing.parse(
+        return load_key_ring(
             settings.installation_hmac_keys_json.get_secret_value(),
             settings.installation_hmac_active_key_version,
         )

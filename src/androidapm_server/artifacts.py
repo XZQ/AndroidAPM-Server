@@ -28,6 +28,8 @@ SUPPORTED_ABI_BY_MACHINE = {
     "EM_X86_64": "x86_64",
     "EM_386": "x86",
 }
+SUPPORTED_ABIS = frozenset(SUPPORTED_ABI_BY_MACHINE.values())
+BUILD_ID_PATTERN = re.compile(r"^[0-9a-f]{8,128}$")
 
 
 @dataclass(frozen=True, slots=True)

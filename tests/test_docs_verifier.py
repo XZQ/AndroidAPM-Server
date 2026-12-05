@@ -16,7 +16,14 @@ markdown_files = VERIFIER.markdown_files
 
 
 def test_markdown_scan_prunes_private_trees_but_checks_nested_docs(tmp_path: Path) -> None:
-    for folder in ("docs/adr", ".git/backup", ".local", ".venv", "web/node_modules"):
+    for folder in (
+        "docs/adr",
+        ".git/backup",
+        ".local",
+        ".venv",
+        ".workbuddy-ai",
+        "web/node_modules",
+    ):
         path = tmp_path / folder
         path.mkdir(parents=True)
         (path / "test.md").write_text("[broken](missing.md)", encoding="utf-8")

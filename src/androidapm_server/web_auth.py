@@ -10,6 +10,7 @@ import json
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from typing import Any
 
 from fastapi import Request
@@ -22,6 +23,7 @@ from androidapm_server.query_auth import (
     authenticate_query_key,
     authenticate_query_key_id,
 )
+from androidapm_server.tokens import b64url_decode, b64url_encode
 
 WEB_SESSION_COOKIE = "androidapm_session"
 WEB_CSRF_COOKIE = "androidapm_csrf"
@@ -29,6 +31,7 @@ WEB_CSRF_HEADER = "x-apm-csrf-token"
 WEB_SESSION_VERSION = 1
 WEB_SESSION_SIGNATURE_BYTES = 32
 WEB_SESSION_MAX_PAYLOAD_BYTES = 1_024
+WEB_SESSION_MAX_COMPONENT_BYTES = 2_048
 WEB_SESSION_CLOCK_SKEW_SECONDS = 60
 
 
@@ -76,7 +79,7 @@ def create_web_session(principal: QueryPrincipal, settings: Settings) -> NewWebS
     key = _session_key(settings)
     signature = hmac.new(key, encoded_payload, hashlib.sha256).digest()
     return NewWebSession(
-        token=f"{_b64url(encoded_payload)}.{_b64url(signature)}",
+        token=f"{b64url_encode(encoded_payload)}.{b64url_encode(signature)}",
         csrf_token=csrf_token,
         expires_at=expires_at,
     )
@@ -122,8 +125,8 @@ def decode_web_session(token: str | None, settings: Settings) -> WebSessionClaim
         raise _invalid_web_session()
     try:
         encoded_payload, encoded_signature = token.split(".", maxsplit=1)
-        payload = _b64url_decode(encoded_payload)
-        signature = _b64url_decode(encoded_signature)
+        payload = b64url_decode(encoded_payload, max_bytes=WEB_SESSION_MAX_COMPONENT_BYTES)
+        signature = b64url_decode(encoded_signature, max_bytes=WEB_SESSION_MAX_COMPONENT_BYTES)
         if len(payload) > WEB_SESSION_MAX_PAYLOAD_BYTES:
             raise ValueError("session payload is oversized")
         if len(signature) != WEB_SESSION_SIGNATURE_BYTES:
@@ -207,13 +210,16 @@ def _verify_csrf(request: Request, claims: WebSessionClaims) -> None:
         raise _invalid_csrf()
 
 
+@lru_cache(maxsize=4)
+def _decode_session_key(value: str) -> bytes:
+    """Decode the Web session signing key once per configured value."""
+    return base64.b64decode(value, validate=True)
+
+
 def _session_key(settings: Settings) -> bytes:
     """Decode the dedicated Web-session key and fail closed when absent or weak."""
     try:
-        key = base64.b64decode(
-            settings.web_session_hmac_key_b64.get_secret_value(),
-            validate=True,
-        )
+        key = _decode_session_key(settings.web_session_hmac_key_b64.get_secret_value())
     except (ValueError, binascii.Error) as error:
         raise _web_session_unavailable() from error
     if len(key) < 32:
@@ -239,22 +245,3 @@ def _web_session_unavailable() -> ApiError:
         "Web session authentication is not configured",
         True,
     )
-
-
-def _b64url(value: bytes) -> str:
-    """Encode an unpadded URL-safe token component."""
-    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
-
-
-def _b64url_decode(value: str) -> bytes:
-    """Decode a bounded unpadded URL-safe token component."""
-    if len(value) > 2_048:
-        raise ValueError("encoded session component is oversized")
-    decoded = base64.b64decode(
-        value + "=" * (-len(value) % 4),
-        altchars=b"-_",
-        validate=True,
-    )
-    if _b64url(decoded) != value:
-        raise ValueError("session component is not canonical base64url")
-    return decoded

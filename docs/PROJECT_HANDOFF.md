@@ -1,6 +1,57 @@
 # AndroidAPM-Server 项目交接
 
-> 当前基线：2026-11-29，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+> 当前基线：2026-12-03，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+
+## 2026-12-03 全仓审计修复轮（损坏 / 不一致 / 低效 / 残留四类收敛）
+
+对 233 个跟踪文件（后端 63→65 源文件、前端、脚本/部署/CI、26 篇文档、39 个测试文件）做只读全量审计后修复。**本轮仅本地改动，未连接服务器、未部署**；线上仍为 `94abea0`，仓库代码 `447bdc3` 之后的本轮改动同样尚未部署。
+
+**损坏（真实 bug）**
+
+- `androidapm-admin requeue-dead-letters` 完全不可用：`admin.py` 以 `get_session_factory(get_settings())` 调用零参数的 `lru_cache` 工厂，必抛 `TypeError: unhashable type: 'Settings'`（`lru_cache` 的 `__call__(*args: Hashable)` 签名使 mypy 漏检）。DB 函数与 HTTP 端点均有测试、CLI 包装层无测试，故缺陷存活。已修复并补 CLI 层回归。
+
+**不一致 / 残留**
+
+- 7 个 `Settings` 旋钮（OTLP 超时、worker/symbolizer 轮询与重试上限、metrics 刷新间隔）此前只存在于 `config.py`，`.env.example` 与 compose 环境锚均缺失；已补齐，并把部署资产守卫从硬编码 7 个告警变量改为**遍历全部 `Settings` 字段**。新增 `APM_AUDIT_RETENTION_DAYS` 同样三处对齐。
+- 同一 build-id 正则三处定义、ABI 集合两处定义 → 统一到 `artifacts.py`（`SUPPORTED_ABIS` 由 `SUPPORTED_ABI_BY_MACHINE` 派生）。
+- `_event_family` 在 `query.py`/`normalization.py` 各有一份内容相同的字典字面量且每事件重建 → 提取 `constants.EVENT_FAMILIES`。
+- 4 份 UTC 归一化助手（`alerts.as_utc`/`remote_config._as_utc`/`api.remote_config._aware`/`query._aware`，语义有 `astimezone` vs `replace` 微差）→ 新增 `timeutil.as_utc`；2 份 base64url 编解码 → 新增 `tokens.b64url_encode/decode`（会话侧保留 2048 字节组件上限常量）。
+- 3 份 `_verify_dummy` → `auth_budget.verify_dummy_secret`；3 份结构相同的 Bearer 解析 → `auth.parse_prefixed_bearer(authorization, prefix)`，各受众的前缀与错误文案仍由调用方持有（不合并错误身份）；`_no_store` 2 份 → `api.middleware.no_store`；envelope V3 的错误助手与 batch-id 摘要复用 V2；`product.py` 三处 ci-vs-scope 谓词三元式 → `_key_scope`。
+- 状态值硬编码违反 AGENTS.md「状态值入常量」：新增 `SIGNAL_STATE_*`，inbox/symbol 状态在 `observability.py`、`db/maintenance.py`、`worker.py` 改用既有常量；`"OCCURRENCE_BOUND"` 字面量改用 `IdentityQuality` 枚举；`"artifact:write"` 改用 `CI_SCOPE_ARTIFACT_WRITE`。
+- `db/query.py` 的 `list_release_decisions`/`get_scoped_event` 绕过本模块统一的 `_execute_bounded`（driver + PG statement_timeout 双界）→ 已对齐。
+- 不可达分支删除：`api/query.py` issue 详情对路径参数做 `None` 判断（恒为 str）、`api/traces.py` 详情 span 上限二次判断（`load_spans` 已按 ≤1000 截断并抛 422）。`otlp/client.py` 重试码集合中已被 `status >= 500` 覆盖的 5xx 成员移除。
+- 协议头名统一为 `X-Apm-` 风格（此前 V1 请求头为 `X-APM-`、V2/V3 ACK 头为 `X-Apm-`，同文件混用；`X-Request-Id` 保持通用惯例）。HTTP 头名大小写不敏感且 HTTP/2 一律小写，无 wire 影响；docs/02 V1 示例与 docs/06 制品上传头同步更新。
+- 前端去掉后端恒返回字段的可选 shim（`nativeCrashEvents`/`nativeTombstoneEvents`/`sessionIdentity`/`deviceModelCoverage`/`osVersionCoverage`/`rawAvailable`/`environment`/`scope`/`source`/`window` 等）及连带 `&&`/`??` 兜底，fixture 同步补全；客户端不再把 31 天当服务端策略（改为 366 天持久化 sanity 上限 + 文案「上限由服务端配置」，实际由 `APM_QUERY_MAX_WINDOW_DAYS` 裁定）；总览趋势补齐基线 ANR 序列（此前标题承诺 Crash/ANR 双版本却只画 3 条）。
+
+**低效**
+
+- `mark_failed` 逐事件 UPDATE → 按 `(should_retry, delay)` 分组批量 UPDATE，fencing 谓词逐行不变。
+- metrics/traces 健康路径双重编码（每事件 `SerializeToString` 后再整体编码）→ 与 logs 对称：按构造分类 empty/invalid，整体只序列化一次，失败时回退逐事件隔离（`_encode_isolated_projection`）。
+- `configured_channels` 每次投递重新解析 JSON + 校验 HttpUrl（每循环 ≤100 次）→ 按配置串 `lru_cache`；installation HMAC key ring 每请求解析 → `identity.load_key_ring` 缓存；cursor / Web session 密钥的 b64decode 同样按配置串缓存（异常不缓存，fail-closed 语义不变）。
+
+**行为 / 安全对齐**
+
+- 手动 `POST /v1/alerts/evaluate` 与后台循环口径统一：新增 `evaluate_scope_report` 返回 `(evaluated, budget_blocked)`，手动触发隔离单条预算阻塞的 p95 规则以保住兄弟 count 规则，但**全 scope 被阻塞时仍返回 422 `query_row_limit`**（保留原有 fail-closed 回归语义，不静默报成功）。
+- `audit_logs` 此前每请求追加、永不清理 → 新增 `APM_AUDIT_RETENTION_DAYS`（默认 365，范围 30–3650），`maintain_once` 同事务有界裁剪并落 `audit.retention.prune` 自审计；ADR 0008 增 2026-12-03 补充，明确最短留存属合规决策。
+- compose 签名私钥最小权限：`APM_REMOTE_CONFIG_SIGNING_PRIVATE_KEY_B64`/`PUBLIC_KEY_ID` 从共享环境锚移入 gateway 专属环境，worker/symbolizer/alerts/migrate 不再持有；docs/06 的「私钥不进入 Gateway」更正为「只进入承担签发的 Gateway，KMS/HSM 后不进入任何容器」。已用 YAML 合并模拟核验生产 overlay：gateway 64 个 env 键（62 配置 + 私钥 + 转发信任），worker 无私钥。
+- gateway 新增 `FORWARDED_ALLOW_IPS`（默认 `127.0.0.1`）：uvicorn `--proxy-headers` 此前只信 loopback，Caddy 在另一容器/宿主机时转发头实际被忽略；现把信任边界显式化并可配置，默认值不改变现有行为（应用不消费 client IP/scheme）。
+- 部署前门禁与运行时校验统一覆盖 staging：新增 `constants.EXTERNAL_ENVIRONMENTS = {production, staging}`，`config.py` 对这两个标签强制 Secure Cookie 与 ≥32 字节会话密钥；`check_production_config.py`（刻意保持零依赖、可直接在服务器运行）持有同一集合并由测试守卫两者一致。`local`/`test`/`development` 保持宽松。云端实测为 staging，**下次部署前必须先过该脚本**，否则不达标实例启动即被拒绝（有意 fail-closed）。
+
+**文档更正（源码/迁移/可执行验证为真相）**
+
+- `docs/03`「生产启用 PostgreSQL RLS 并用跨租户负向测试验证」与 `docs/07` 同类声明 → 更正为 **RLS 尚未实现**（全仓 src/alembic/tests 零 RLS/policy 命中，隔离实际靠 repository 谓词 + 跨租户负向测试），保留为云端待建设项。
+- `docs/12` 整数/浮点契约数 89/157 → **90/156**（实测 246）；`docs/11`「十版迁移」→「迁移至 head」（11 版）；`docs/05` 分位数 P50/P90/P99 → **P50/P75/P95**（与实现及 ADR 0010 一致），并补 traces / dead-letter requeue 端点。
+- README「真机采集仍未通过」→「单次真机 Strict V3 E2E 已通过，设备矩阵/容量/soak 未通过」；AGENTS.md 区分仓库 HEAD 与线上 `94abea0`。
+- `docs/08` 九版/八版祈使句改为 head 口径、备份演练标题加 11-21/29 已完成指针并新增 2026-12-03 部署面收敛节；`docs/10` 四处「配置未回收/空跑 gateway/线上仍是旧配置」加 2026-11-29 更正指针；`docs/03` 管理/ingest「不同网络入口」更正为同进程同端口、隔离仍是生产目标；`docs/04` 旧表列名「当前代码事实」→「原阶段范围（2026-08-28）」；`docs/01` 链路图 Metrics planned → opt-in；清单 2026-11-11 节加「以最新 dated 节为准」阅读提示；`docs/13` 的 5 条 pending 与 HANDOFF 19859 标注为范围/时点不同、需重测统一。
+- `verify_docs.py` 把 `PROJECT_HANDOFF.md` 纳入必需文档（此前被无条件读取却不在清单，缺失时是裸 traceback），忽略目录补 `.workbuddy-ai`；`.gitignore` 同步补 `.workbuddy-ai/`。
+
+**核实后判定为非问题（未改）**
+
+迁移链与 ORM 零 schema 漂移（alembic `compare_metadata` DIFF_COUNT=0）；性能目录无重复 id；测试无 xfail/空断言，仅 NDK 与 PostgreSQL 两个合理 opt-in skip；CSS 无死类（`state-*`/`trust-*`/`mark-*` 为模板动态生成，`active` 由 NavLink 注入）；`hypothesis`/`sortedcontainers` 是 venv 残留包、仓库零引用；`docs/01`、`docs/04` 旧表格已有文首历史声明覆盖；`docs/00`/`05`/清单的「session 不可计算」是以客户端能力为条件的准确表述（服务端会话率已实现，SDK 未上报 `session_start`）；告警空窗口不自动恢复是有意 fail-closed（窗口有事件但零事故已能正常恢复），不改。
+
+**本轮验证（本机）**：`uv sync --all-groups --frozen`、Ruff、mypy（**65 files**，新增 `timeutil`/`tokens`）、pytest **625 passed / 1 skipped**（较 618 基线 +7 项回归：CLI requeue、手动评估隔离、审计留存、私钥最小权限、staging 部署前强校验、运行时与脚本对外标签集合一致、运行时拒绝弱会话）、文档校验 **16 篇**、secret scan、`git diff --check`、前端 ESLint / TypeScript / Vitest **8 suites 35 tests** / Vite 生产构建（323.63 kB）全部通过。本机无 Docker，容器构建与 production overlay `compose config` 由 CI 覆盖；PostgreSQL 集成测试仍需 `APM_TEST_POSTGRES_URL`（CI 提供）。
+
+**仍待外部决策/验收（本轮未静默改）**：审计最短留存的合规取值、`FORWARDED_ALLOW_IPS` 的实际代理网段、私钥迁移 KMS/HSM、PostgreSQL RLS 与管理/ingest 网络入口隔离（均需独立迁移与 ADR，列于云端待建设清单）、云端 pending 口径重测；以及既有外部待办（外部 OTLP/SigNoz 导出与通知渠道、正式域名与主机安全事件、自动异地备份与 PITR、生产符号化与 OIDC/SSO、客户端 durable V5 / `session_start`、设备矩阵与 72h soak）。
 
 ## 2026-11-29 工程增强收口（dead-letter 审计重放 / 告警清理公平性 / 时区标注 / CI SHA 钉扎）
 
