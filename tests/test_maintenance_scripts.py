@@ -75,8 +75,8 @@ def test_otlp_endpoint_is_only_required_while_export_is_enabled() -> None:
         enabled["APM_EXPORT_ENABLED"] = export_value
         enabled["APM_OTLP_LOGS_ENDPOINT"] = "http://127.0.0.1:4318/v1/logs"
         assert any("APM_OTLP_LOGS_ENDPOINT" in failure for failure in config.validate(enabled))
+    # Export defaults to on, so an env file that omits the switch still needs HTTPS.
     unset = valid_configuration()
-    del unset["APM_EXPORT_ENABLED"]
     unset["APM_OTLP_LOGS_ENDPOINT"] = "http://127.0.0.1:4318/v1/logs"
     assert any("APM_OTLP_LOGS_ENDPOINT" in failure for failure in config.validate(unset))
 
