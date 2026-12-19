@@ -1,4 +1,4 @@
-import type { QueryScope, QueryState, QueryWindow } from "./types";
+import type { EventSummary, QueryScope, QueryState, QueryWindow } from "./types";
 
 export interface Observation {
   state: QueryState; sampleCount: number; eventCount: number; missingCount: number;
@@ -85,4 +85,5 @@ export interface SpanObservation {
 export interface TraceDetail {
   requestId: string; scope: QueryScope; window: QueryWindow;
   summary: TraceSummary; spans: SpanObservation[];
+  associatedEvents: EventSummary[]; associatedEventsTruncated: boolean;
 }

@@ -8,7 +8,7 @@ import hashlib
 import hmac
 import json
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
@@ -31,13 +31,15 @@ from androidapm_server.constants import (
     QUERY_STATE_ZERO,
 )
 from androidapm_server.db.models import InboxEvent, ReleaseDecision
-from androidapm_server.db.query import QueryFact, query_bucket_ms
+from androidapm_server.db.query import HostIntegrationStateCount, QueryFact, query_bucket_ms
 from androidapm_server.domain import IdentityQuality
 from androidapm_server.errors import ApiError
 from androidapm_server.normalization import field_availability
+from androidapm_server.performance_catalog import HOST_INTEGRATION_POINTS, HOST_INTEGRATION_STATES
 from androidapm_server.query_auth import QueryPrincipal
 from androidapm_server.timeutil import as_utc
 from androidapm_server.tokens import b64url_decode, b64url_encode
+from androidapm_server.trace_context import trace_link
 
 QUERY_SOURCE = "durable_inbox"
 QUERY_CURSOR_VERSION = 1
@@ -45,6 +47,11 @@ SESSION_UNAVAILABLE_REASON = "SESSION_ID_NOT_PROVIDED"
 OCCURRENCE_UNAVAILABLE_REASON = "OCCURRENCE_IDENTITY_NOT_PROVIDED"
 INSTALLATION_UNAVAILABLE_REASON = "INSTALLATION_IDENTITY_NOT_PROVIDED"
 SDK_HEALTH_UNAVAILABLE_REASON = "SDK_HEALTH_NOT_PROVIDED"
+SESSION_HEALTH_COVERAGE_INCOMPLETE_REASON = "SESSION_HEALTH_COVERAGE_INCOMPLETE"
+INCIDENT_CAPTURE_DISABLED_REASON = "INCIDENT_CAPTURE_DISABLED"
+INCIDENT_CAPTURE_CAPABILITY_UNKNOWN_REASON = "INCIDENT_CAPTURE_CAPABILITY_UNKNOWN"
+HOST_INTEGRATION_NOT_REPORTED_REASON = "HOST_INTEGRATION_NOT_REPORTED"
+HOST_INTEGRATION_COVERAGE_INCOMPLETE_REASON = "HOST_INTEGRATION_COVERAGE_INCOMPLETE"
 LIVE_INCIDENT_EVENTS = frozenset(
     {("crash", "java_crash"), ("anr", "anr_detected"), ("crash", "native_crash")}
 )
@@ -266,6 +273,21 @@ class IssueDetailResponse(QueryModel):
     android_versions: IssueDistribution
 
 
+class HostIntegrationSummary(QueryModel):
+    """Newest reported state of one host integration point across known runtime sessions."""
+
+    point: str
+    label: str
+    state: str
+    reason: str | None = None
+    known_session_count: int
+    total_session_count: int
+    missing_session_count: int
+    coverage: float | None
+    latest_snapshot_at_ms: int | None
+    state_counts: dict[str, int]
+
+
 class DataQualityResponse(QueryModel):
     """Quality gates explaining whether a release query is safe to interpret."""
 
@@ -285,6 +307,9 @@ class DataQualityResponse(QueryModel):
     os_version_coverage: MetricResult
     sdk_health: MetricResult
     late_data: MetricResult
+    host_integrations: list[HostIntegrationSummary]
+    host_integration_invalid_report_count: int
+    host_integration_coverage: MetricResult
 
 
 class SymbolizationSummary(QueryModel):
@@ -301,6 +326,8 @@ class EventSummary(QueryModel):
     """Allow-listed L1 event metadata with no arbitrary raw fields."""
 
     event_id: str
+    trace_id: str | None = None
+    span_id: str | None = None
     module: str
     name: str
     event_family: str
@@ -842,8 +869,12 @@ def build_data_quality(
     from_ms: int,
     to_ms: int,
     late_after_ms: int,
+    *,
+    host_state_counts: Sequence[HostIntegrationStateCount],
+    started_sessions: int,
+    invalid_host_reports: int,
 ) -> DataQualityResponse:
-    """Explain identity, SDK-health, late-data, and inbox coverage for one window."""
+    """Explain identity, SDK-health, late-data, host-integration, and inbox coverage."""
     selected = (
         [fact for fact in facts if fact.app_version == release_version]
         if release_version is not None
@@ -906,6 +937,9 @@ def build_data_quality(
         installation_metric = _metric(
             QUERY_STATE_UNAVAILABLE, to_ms, sample_count, reason=continuity_reason
         )
+    host_integrations, host_coverage = build_host_integrations(
+        host_state_counts, started_sessions, bool(selected), to_ms
+    )
     return DataQualityResponse(
         request_id=request_id,
         scope=scope_for(principal),
@@ -942,7 +976,81 @@ def build_data_quality(
         ),
         sdk_health=sdk_metric,
         late_data=late_metric,
+        host_integrations=host_integrations,
+        host_integration_invalid_report_count=invalid_host_reports,
+        host_integration_coverage=host_coverage,
     )
+
+
+def build_host_integrations(
+    state_counts: Sequence[HostIntegrationStateCount],
+    started_sessions: int,
+    has_samples: bool,
+    as_of_ms: int,
+) -> tuple[list[HostIntegrationSummary], MetricResult]:
+    """Summarize SQL-reduced host integration evidence; silence is never a verdict.
+
+    Each count is the number of started sessions whose newest valid report for that
+    point recorded that state. Missing integration evidence keeps the point unavailable
+    or its coverage unknown; it never claims the host wired or failed to wire a module.
+    """
+    state_names = {int(value): name for value, name in HOST_INTEGRATION_STATES}
+    by_point: dict[int, list[HostIntegrationStateCount]] = defaultdict(list)
+    for count in state_counts:
+        by_point[count.point].append(count)
+    items = []
+    for point, label in HOST_INTEGRATION_POINTS:
+        reported = by_point.get(int(point), [])
+        known = sum(count.session_count for count in reported)
+        state, reason = _host_integration_state(has_samples, known, started_sessions)
+        per_state: dict[str, int] = defaultdict(int)
+        for count in reported:
+            per_state[state_names[count.state]] += count.session_count
+        items.append(
+            HostIntegrationSummary(
+                point=point,
+                label=label,
+                state=state,
+                reason=reason,
+                known_session_count=known,
+                total_session_count=started_sessions,
+                missing_session_count=started_sessions - known,
+                coverage=known / started_sessions if started_sessions else None,
+                latest_snapshot_at_ms=max(
+                    (count.latest_snapshot_at_ms for count in reported), default=None
+                ),
+                state_counts=dict(sorted(per_state.items())),
+            )
+        )
+    known_pairs = sum(count.session_count for count in state_counts)
+    expected = started_sessions * len(HOST_INTEGRATION_POINTS)
+    coverage_metric = _metric(QUERY_STATE_NO_DATA, as_of_ms, 0)
+    if has_samples:
+        state, reason = _host_integration_state(has_samples, known_pairs, expected)
+        coverage_metric = _metric(
+            state,
+            as_of_ms,
+            expected,
+            value=known_pairs / expected if known_pairs else None,
+            numerator=known_pairs,
+            denominator=expected,
+            coverage=known_pairs / expected if expected else None,
+            reason=reason,
+        )
+    return items, coverage_metric
+
+
+def _host_integration_state(has_samples: bool, known: int, expected: int) -> tuple[str, str | None]:
+    """Pick the evidence state of host integration reports from their share of the expected ones."""
+    if not has_samples:
+        return QUERY_STATE_NO_DATA, None
+    if expected == 0:
+        return QUERY_STATE_UNAVAILABLE, SESSION_UNAVAILABLE_REASON
+    if known == 0:
+        return QUERY_STATE_UNAVAILABLE, HOST_INTEGRATION_NOT_REPORTED_REASON
+    if known < expected:
+        return QUERY_STATE_UNKNOWN_COVERAGE, HOST_INTEGRATION_COVERAGE_INCOMPLETE_REASON
+    return QUERY_STATE_PRESENT, None
 
 
 def event_summary(event: InboxEvent) -> EventSummary:
@@ -959,8 +1067,11 @@ def event_summary(event: InboxEvent) -> EventSummary:
             tool_version=symbol_job.tool_version,
             last_error_code=symbol_job.last_error_code,
         )
+    trace_id, span_id = trace_link(payload.get("fields"))
     return EventSummary(
         event_id=event.event_id,
+        trace_id=trace_id,
+        span_id=span_id,
         module=_string_value(payload, "module") or "",
         name=_string_value(payload, "name") or "",
         event_family=_string_value(normalized, "event_family") or "UNREGISTERED",
@@ -1389,22 +1500,43 @@ def _session_metrics(
             if (fact.module, fact.name) == ("anr", "anr_detected")
         },
     )
+    health = [fact for fact in known if (fact.module, fact.name) == ("core", "sdk_health")]
+    health_sessions = {(fact.session_hmac_key_version, fact.session_hmac) for fact in health}
+    capture_channels = (
+        [
+            value
+            for fact in health
+            for value in (fact.java_crash_capture_available, fact.native_crash_capture_available)
+        ],
+        [fact.anr_capture_available for fact in health],
+    )
     results = []
-    for affected in failures:
+    for affected, channels in zip(failures, capture_channels, strict=True):
+        metric_state, metric_reason = state, reason
+        if state == QUERY_STATE_PRESENT:
+            # "No incident observed" is not crash-free when the detector was off or unreported.
+            if health_sessions != starts or any(not _valid_sdk_health(fact) for fact in health):
+                metric_state = QUERY_STATE_UNKNOWN_COVERAGE
+                metric_reason = SESSION_HEALTH_COVERAGE_INCOMPLETE_REASON
+            elif any(channel is False for channel in channels):
+                metric_state = QUERY_STATE_UNAVAILABLE
+                metric_reason = INCIDENT_CAPTURE_DISABLED_REASON
+            elif not channels or any(channel is None for channel in channels):
+                metric_state = QUERY_STATE_UNKNOWN_COVERAGE
+                metric_reason = INCIDENT_CAPTURE_CAPABILITY_UNKNOWN_REASON
         denominator = len(starts)
         numerator = denominator - len(affected & starts)
+        computable = metric_state == QUERY_STATE_PRESENT and denominator > 0
         results.append(
             _metric(
-                state,
+                metric_state,
                 as_of_ms,
                 _sample_count(runtime),
-                value=numerator / denominator
-                if state == QUERY_STATE_PRESENT and denominator
-                else None,
-                numerator=numerator if denominator else None,
+                value=numerator / denominator if computable else None,
+                numerator=numerator if computable else None,
                 denominator=denominator if denominator else None,
                 coverage=coverage,
-                reason=reason,
+                reason=metric_reason,
             )
         )
     return results[0], results[1]

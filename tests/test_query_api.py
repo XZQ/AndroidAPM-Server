@@ -155,7 +155,17 @@ async def test_new_context_is_used_by_sql_session_and_native_queries(query_api) 
     for index, session_id in enumerate(session_ids):
         for name, fields in (
             ("session_start", {"session_schema_version": 1, "session_count": 1}),
-            ("sdk_health", {"emitCount": 20, "dropCount": 0, "dropRate": 0}),
+            (
+                "sdk_health",
+                {
+                    "emitCount": 20,
+                    "dropCount": 0,
+                    "dropRate": 0,
+                    "javaCrashCaptureAvailable": True,
+                    "nativeCrashCaptureAvailable": True,
+                    "anrCaptureAvailable": True,
+                },
+            ),
         ):
             event = _event(
                 f"runtime-{index}-{name}", "core", name, fields, "6.0.0", f"install-{index}"
@@ -224,6 +234,81 @@ async def test_new_context_is_used_by_sql_session_and_native_queries(query_api) 
     )
     assert detail.json()["deviceModels"]["items"][0]["label"] == "Example/Model"
     assert detail.json()["androidVersions"]["coverage"]["availableEventCount"] == 1
+
+
+async def test_session_rates_gate_on_reported_capture_and_quality_reads_host_integration(
+    query_api,
+) -> None:
+    """Unreported or disabled detectors never turn "no observed incident" into a free session."""
+    client, factory, credentials, key_ring = query_api
+    events = []
+    session_ids = ("5b3bd3a7-08ea-4f07-9a47-e04ecaeef009", "b67f341b-d22d-4978-8a40-a036ae61cb16")
+    for index, session_id in enumerate(session_ids):
+        for name, fields in (
+            ("session_start", {"session_schema_version": 1, "session_count": 1}),
+            (
+                "sdk_health",
+                {"emitCount": 20, "dropCount": 0, "dropRate": 0, "anrCaptureAvailable": False},
+            ),
+            (
+                "host_integration",
+                {"integration_point": index, "integration_state": 4, "module_active": True},
+            ),
+        ):
+            event = _event(f"runtime-{index}-{name}", "core", name, fields, "7.0.0", f"i-{index}")
+            occurrence = event.occurrence.model_copy(update={"session_id": session_id})
+            events.append(event.model_copy(update={"occurrence": occurrence}))
+    invalid = _event(
+        "runtime-0-invalid",
+        "core",
+        "host_integration",
+        {"integration_point": 9, "integration_state": "wired"},
+        "7.0.0",
+        "i-0",
+    )
+    events.append(
+        invalid.model_copy(
+            update={
+                "occurrence": invalid.occurrence.model_copy(update={"session_id": session_ids[0]})
+            }
+        )
+    )
+    async with factory() as session:
+        await insert_batch(session, _metadata("tenant-a"), events, key_ring)
+        await session.commit()
+    client._transport.app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, query_min_installations=1
+    )
+    health = await client.get(
+        "/v1/query/release-health",
+        headers=auth(credentials["viewer-a"]),
+        params=window_params(newRelease="7.0.0", baselineRelease="3.0.0"),
+    )
+    assert health.status_code == 200, health.text
+    metrics = health.json()["newRelease"]["metrics"]
+    crash_free, anr_free = metrics["crashFreeSessions"], metrics["anrFreeSessions"]
+    assert crash_free["state"] == "UNKNOWN_COVERAGE"
+    assert crash_free["reason"] == "INCIDENT_CAPTURE_CAPABILITY_UNKNOWN"
+    assert crash_free["value"] is None and crash_free["numerator"] is None
+    assert anr_free["state"] == "UNAVAILABLE"
+    assert anr_free["reason"] == "INCIDENT_CAPTURE_DISABLED"
+    quality = await client.get(
+        "/v1/query/data-quality",
+        headers=auth(credentials["viewer-a"]),
+        params=window_params(releaseVersion="7.0.0"),
+    )
+    assert quality.status_code == 200, quality.text
+    body = quality.json()
+    points = {item["point"]: item for item in body["hostIntegrations"]}
+    assert len(points) == 7 and body["hostIntegrationInvalidReportCount"] == 1
+    assert points["0"]["label"] == "Network" and points["0"]["state"] == "UNKNOWN_COVERAGE"
+    assert points["0"]["stateCounts"] == {"REGISTRATION_ACTIVE_AND_OBSERVED": 1}
+    assert (points["0"]["knownSessionCount"], points["0"]["totalSessionCount"]) == (1, 2)
+    assert points["2"]["state"] == "UNAVAILABLE"
+    assert points["2"]["reason"] == "HOST_INTEGRATION_NOT_REPORTED"
+    coverage = body["hostIntegrationCoverage"]
+    assert coverage["state"] == "UNKNOWN_COVERAGE"
+    assert (coverage["numerator"], coverage["denominator"]) == (2, 14)
 
 
 async def test_expired_raw_is_reported_and_audited_instead_of_returning_a_stub(
@@ -369,6 +454,11 @@ async def test_data_quality_and_fingerprints_distinguish_real_zero_and_missing_d
     assert quality_body["releaseIdentity"]["coverage"] == pytest.approx(6 / 7)
     assert quality_body["sdkHealth"]["state"] == "ZERO"
     assert quality_body["lateData"]["state"] == "ZERO"
+    # Sessions without standard identity cannot carry host integration evidence.
+    assert [item["state"] for item in quality_body["hostIntegrations"]] == ["UNAVAILABLE"] * 7
+    assert quality_body["hostIntegrations"][0]["reason"] == "SESSION_ID_NOT_PROVIDED"
+    assert quality_body["hostIntegrationCoverage"]["state"] == "UNAVAILABLE"
+    assert quality_body["hostIntegrationInvalidReportCount"] == 0
 
     fingerprints = await client.get(
         "/v1/query/fingerprints",

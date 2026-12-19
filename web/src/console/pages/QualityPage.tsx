@@ -51,10 +51,16 @@ export function QualityPage() {
         <CountPanel title="Schema 分布" values={quality.schemaVersionCounts} />
         <CountPanel title="Inbox 状态" values={quality.inboxStatusCounts} />
       </div>
+      <section className="console-panel product-table">
+        <SectionHeading title="宿主接线" meta={<><StateBadge state={quality.hostIntegrationCoverage.state} /><span>会话覆盖 {formatPercent(quality.hostIntegrationCoverage.coverage)}</span></>} />
+        <p>{reasonLabel(quality.hostIntegrationCoverage.reason) ?? "逐会话读取最新一份 core/host_integration 快照。"}{quality.hostIntegrationInvalidReportCount > 0 ? ` 未注册的接线点或状态快照 ${quality.hostIntegrationInvalidReportCount.toLocaleString("zh-CN")} 份未计入。` : ""}</p>
+        {quality.hostIntegrations.length === 0 ? <p>当前窗口没有可报告的宿主接线数据。</p> : <table><thead><tr><th>接线点</th><th>证据状态</th><th>已知 / 全部会话</th><th>最新快照</th><th>状态分布</th></tr></thead><tbody>{quality.hostIntegrations.map((item) => <tr key={item.point}><th>{item.label}</th><td><StateBadge state={item.state} /><small>{reasonLabel(item.reason) ?? "—"}</small></td><td>{item.knownSessionCount.toLocaleString("zh-CN")} / {item.totalSessionCount.toLocaleString("zh-CN")}</td><td>{item.latestSnapshotAtMs === null ? "—" : formatDateTime(item.latestSnapshotAtMs)}</td><td>{Object.entries(item.stateCounts).map(([state, count]) => `${state} ${count.toLocaleString("zh-CN")}`).join(" · ") || "—"}</td></tr>)}</tbody></table>}
+      </section>
       <section className="console-panel quality-boundary">
         <SectionHeading title="解释边界" meta={<Database size={16} />} />
         <ul>
           <li>身份覆盖来自标准协议字段，不从任意 context/extras 推导。</li>
+          <li>宿主接线只统计已注册的接线点和状态；未上报的会话不会被当作已接线或未接线。</li>
           <li>会话率要求窗口内标准 session_start、完整会话身份和质量门槛；当前旧 SDK 尚未上报这些可选字段。</li>
           <li>本页证明查询契约与本地数据质量，不证明 PostgreSQL、SigNoz、TLS 或云端告警已部署。</li>
         </ul>

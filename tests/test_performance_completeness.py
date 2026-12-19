@@ -375,3 +375,49 @@ def test_network_status_code_preserves_client_sentinels_and_rejects_non_integers
             assert summary.invalid_count == 1 and summary.mean is None
         missing = summarize([row("network", name, {"durationMs": 10})], field)
         assert missing.state == "UNAVAILABLE" and missing.missing_count == 1
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (True, True),
+        (False, False),
+        ("true", True),
+        ("false", False),
+        (0, None),
+        (1, None),
+        ("disabled", None),
+        (None, None),
+    ],
+)
+def test_incident_capture_evidence_requires_boolean_and_keeps_false(
+    value: Any, expected: bool | None
+) -> None:
+    """Recover explicit compatibility true/false; numeric/arbitrary placeholders stay unknown."""
+    names = ("javaCrashCaptureAvailable", "nativeCrashCaptureAvailable", "anrCaptureAvailable")
+    normalized = row("core", "sdk_health", {name: value for name in names})["normalized_json"]
+    registered = normalized["registered_fields"]
+    if expected is not None:
+        assert all(registered[name] is expected for name in names)
+    else:
+        assert all(name not in registered for name in names)
+
+
+def test_host_integration_keeps_only_registered_points_and_states() -> None:
+    """Wire values are client enum ordinals; anything else stays UNKNOWN and raw-only."""
+    valid = row(
+        "core",
+        "host_integration",
+        {"integration_point": 6, "integration_state": 4, "module_active": True},
+    )["normalized_json"]["registered_fields"]
+    assert valid["integration_point"] == 6
+    assert valid["integration_state"] == 4
+    assert valid["module_active"] is True
+    unknown = row(
+        "core",
+        "host_integration",
+        {"integration_point": 7, "integration_state": "wired", "module_active": "yes"},
+    )["normalized_json"]
+    assert "integration_point" not in unknown["registered_fields"]
+    assert "integration_state" not in unknown["registered_fields"]
+    assert "module_active" not in unknown["registered_fields"]

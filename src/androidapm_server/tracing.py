@@ -16,16 +16,16 @@ from androidapm_server.db.models import InboxEvent
 from androidapm_server.db.query import _execute_bounded
 from androidapm_server.errors import ApiError
 from androidapm_server.performance import percentile
-from androidapm_server.query import QueryModel, QueryScope, QueryWindow, scope_for
+from androidapm_server.query import EventSummary, QueryModel, QueryScope, QueryWindow, scope_for
 from androidapm_server.query_auth import QueryPrincipal
+from androidapm_server.trace_context import valid_span_id, valid_trace_id
 
-TRACE_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{32}$")
-SPAN_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{16}$")
 INTEGER_PATTERN = re.compile(r"^(0|[1-9][0-9]*)$")
 TRACE_SPAN_SCHEMA_VERSION = 2
 MAX_OTLP_TIMESTAMP_MS = (2**64 - 1) // 1_000_000
 CLOCK_ALIGNMENT_TOLERANCE_MS = 5
 MAX_TRACE_DETAIL_SPANS = 1_000
+MAX_TRACE_ASSOCIATED_EVENTS = 200
 
 
 class SpanObservation(QueryModel):
@@ -93,19 +93,8 @@ class TraceDetailResponse(QueryModel):
     window: QueryWindow
     summary: TraceSummary
     spans: list[SpanObservation]
-
-
-def valid_trace_id(value: object) -> str | None:
-    """Validate nonzero W3C 128-bit hexadecimal identity."""
-    if isinstance(value, str) and TRACE_ID_PATTERN.fullmatch(value) and int(value, 16):
-        return value.lower()
-    return None
-
-
-def _span_id(value: object) -> str | None:
-    if isinstance(value, str) and SPAN_ID_PATTERN.fullmatch(value) and int(value, 16):
-        return value.lower()
-    return None
+    associated_events: list[EventSummary]
+    associated_events_truncated: bool
 
 
 def _integer(value: object) -> int | None:
@@ -135,11 +124,11 @@ def parse_span(
     fields = payload.get("fields")
     if not isinstance(fields, dict):
         return None
-    trace_id, span_id = valid_trace_id(fields.get("traceId")), _span_id(fields.get("spanId"))
+    trace_id, span_id = valid_trace_id(fields.get("traceId")), valid_span_id(fields.get("spanId"))
     if trace_id is None or span_id is None:
         return None
     raw_parent = fields.get("parentSpanId")
-    parent = _span_id(raw_parent) if raw_parent is not None else None
+    parent = valid_span_id(raw_parent) if raw_parent is not None else None
     parent_invalid = raw_parent is not None and parent is None
     duration = _integer(fields.get("duration_ms"))
     status = fields.get("status")

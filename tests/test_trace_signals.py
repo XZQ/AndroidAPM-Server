@@ -480,6 +480,24 @@ async def test_trace_query_auth_scope_window_and_raw_attributes(factory: Factory
                 )
             )
         session.add(event("foreign", tenant="other"))
+        # Non-span events join a trace only through an exact client-declared trace identity.
+        session.add_all(
+            [
+                event(
+                    "linked",
+                    module="network",
+                    name="network_request",
+                    fields={"traceId": TRACE_ID.upper(), "durationMs": 5},
+                ),
+                event(
+                    "unlinked",
+                    module="network",
+                    name="network_request",
+                    fields={"traceId": "4" * 32},
+                ),
+                event("no-trace", module="network", name="network_request", fields={}),
+            ]
+        )
         await session.commit()
 
     async def sessions() -> AsyncIterator[AsyncSession]:
@@ -500,6 +518,19 @@ async def test_trace_query_auth_scope_window_and_raw_attributes(factory: Factory
         detail = await client.get(f"/v1/query/traces/{TRACE_ID}", params=WINDOW, headers=headers)
         assert detail.status_code == 200 and detail.json()["spans"][0]["name"] == "secret-operation"
         assert "secret-attribute" not in detail.text and '"attr_auth"' not in detail.text
+        associated = detail.json()["associatedEvents"]
+        assert [item["eventId"] for item in associated] == ["linked"]
+        assert associated[0]["traceId"] == TRACE_ID and associated[0]["spanId"] is None
+        assert detail.json()["associatedEventsTruncated"] is False
+        linked = await client.get(
+            "/v1/query/events",
+            params={**WINDOW, "module": "network"},
+            headers=headers,
+        )
+        trace_ids = {item["eventId"]: item["traceId"] for item in linked.json()["items"]}
+        assert trace_ids == {"linked": TRACE_ID, "unlinked": "4" * 32, "no-trace": None}
+        span_event = await client.get("/v1/query/events/span", headers=headers)
+        assert span_event.json()["event"]["spanId"] == SPAN_ID
         async with factory() as session:
             trace_audits = (
                 await session.scalars(

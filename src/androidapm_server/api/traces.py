@@ -15,18 +15,20 @@ from androidapm_server.api.query import (
 )
 from androidapm_server.config import Settings, get_settings
 from androidapm_server.constants import MAX_IDENTIFIER_BYTES
+from androidapm_server.db.query import list_trace_linked_events
 from androidapm_server.db.session import get_session
 from androidapm_server.errors import ApiError
-from androidapm_server.query import QueryWindow, scope_for
+from androidapm_server.query import QueryWindow, event_summary, scope_for
 from androidapm_server.query_auth import require_investigator
+from androidapm_server.trace_context import valid_trace_id
 from androidapm_server.tracing import (
+    MAX_TRACE_ASSOCIATED_EVENTS,
     MAX_TRACE_DETAIL_SPANS,
     TraceDetailResponse,
     TraceListResponse,
     build_trace_list,
     load_spans,
     summarize_trace,
-    valid_trace_id,
 )
 from androidapm_server.web_auth import authenticate_query_request
 
@@ -123,6 +125,16 @@ async def get_trace_detail(
         )
         await session.commit()
         raise ApiError(404, "trace_not_found", "Trace is not visible in this scope and window")
+    # Non-span events declaring the same trace identity are L1 evidence, like the spans themselves.
+    associated, associated_truncated = await list_trace_linked_events(
+        session,
+        principal,
+        from_ms,
+        to_ms,
+        release_version,
+        canonical,
+        MAX_TRACE_ASSOCIATED_EVENTS,
+    )
     session.add(
         _audit(
             principal,
@@ -136,6 +148,7 @@ async def get_trace_detail(
                 "to_ms": to_ms,
                 "release_version": release_version,
                 "span_count": len(spans),
+                "associated_event_count": len(associated),
             },
         )
     )
@@ -150,4 +163,6 @@ async def get_trace_detail(
         spans=sorted(
             spans, key=lambda span: (span.start_ms or span.occurrence_timestamp_ms, span.event_id)
         ),
+        associated_events=[event_summary(event) for event in associated],
+        associated_events_truncated=associated_truncated,
     )

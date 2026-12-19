@@ -5,8 +5,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from androidapm_server.db.query import QueryFact
+from androidapm_server.db.query import HostIntegrationStateCount, QueryFact
 from androidapm_server.query import (
+    DataQualityResponse,
     build_data_quality,
     build_issue_detail,
     build_release_health,
@@ -40,6 +41,9 @@ def fact(**changes: object) -> QueryFact:
         sdk_emit_count=20,
         sdk_drop_count=0,
         sdk_drop_rate=0.0,
+        java_crash_capture_available=True,
+        native_crash_capture_available=True,
+        anr_capture_available=True,
     )
     return replace(base, **changes)
 
@@ -97,6 +101,143 @@ def test_session_rates_never_invent_coverage(case: str, reason: str) -> None:
     result = build_release_health("r", PRINCIPAL, facts, "new", "old", TIME - 1, TIME + 1, 1000, 1)
     assert result.new_release.metrics.crash_free_sessions.value is None
     assert result.new_release.metrics.crash_free_sessions.reason == reason
+
+
+@pytest.mark.parametrize(
+    "field,value,affected,reason",
+    [
+        ("java_crash_capture_available", False, "crash_free_sessions", "INCIDENT_CAPTURE_DISABLED"),
+        (
+            "native_crash_capture_available",
+            False,
+            "crash_free_sessions",
+            "INCIDENT_CAPTURE_DISABLED",
+        ),
+        ("anr_capture_available", False, "anr_free_sessions", "INCIDENT_CAPTURE_DISABLED"),
+        (
+            "java_crash_capture_available",
+            None,
+            "crash_free_sessions",
+            "INCIDENT_CAPTURE_CAPABILITY_UNKNOWN",
+        ),
+        (
+            "native_crash_capture_available",
+            None,
+            "crash_free_sessions",
+            "INCIDENT_CAPTURE_CAPABILITY_UNKNOWN",
+        ),
+        ("anr_capture_available", None, "anr_free_sessions", "INCIDENT_CAPTURE_CAPABILITY_UNKNOWN"),
+    ],
+)
+def test_session_health_requires_each_actual_capture_channel(
+    field: str, value: bool | None, affected: str, reason: str
+) -> None:
+    """No observed incident must not become 100% when the detector was off or unknown."""
+    context = {
+        "session_identity_quality": "OCCURRENCE_BOUND",
+        "session_hmac_key_version": "v1",
+        "session_hmac": "s",
+    }
+    health = fact(**context, **{field: value})
+    start = fact(**context, name="session_start", session_start_valid=True)
+    metrics = build_release_health(
+        "r", PRINCIPAL, [health, start], "new", "old", TIME - 1, TIME + 1, 1000, 1
+    ).new_release.metrics
+    gated = getattr(metrics, affected)
+    assert gated.value is None and gated.numerator is None and gated.denominator == 1
+    assert gated.reason == reason
+    unaffected = (
+        metrics.anr_free_sessions
+        if affected == "crash_free_sessions"
+        else metrics.crash_free_sessions
+    )
+    assert unaffected.state == "PRESENT" and unaffected.value == 1
+
+
+def test_session_health_requires_health_in_each_runtime_not_just_each_installation() -> None:
+    """One runtime's health sample cannot validate a second runtime session."""
+    context = {"session_identity_quality": "OCCURRENCE_BOUND", "session_hmac_key_version": "v1"}
+    facts = [
+        fact(**context, session_hmac="a"),
+        fact(**context, session_hmac="a", name="session_start", session_start_valid=True),
+        fact(**context, session_hmac="b", name="session_start", session_start_valid=True),
+    ]
+    metrics = build_release_health(
+        "r", PRINCIPAL, facts, "new", "old", TIME - 1, TIME + 1, 1000, 1
+    ).new_release.metrics
+    for metric in (metrics.crash_free_sessions, metrics.anr_free_sessions):
+        assert metric.value is None and metric.denominator == 2
+        assert metric.reason == "SESSION_HEALTH_COVERAGE_INCOMPLETE"
+
+
+def data_quality(
+    facts: list[QueryFact],
+    *,
+    host_state_counts: list[HostIntegrationStateCount] | None = None,
+    started_sessions: int = 0,
+    invalid_host_reports: int = 0,
+) -> DataQualityResponse:
+    """Build one data-quality response with optional host integration evidence."""
+    return build_data_quality(
+        "r",
+        PRINCIPAL,
+        facts,
+        "new",
+        TIME - 1,
+        TIME + 1,
+        1000,
+        host_state_counts=host_state_counts or [],
+        started_sessions=started_sessions,
+        invalid_host_reports=invalid_host_reports,
+    )
+
+
+def test_host_integration_counts_newest_state_per_started_session_and_point() -> None:
+    """SQL already keeps the newest valid report per session; sums must stay per state."""
+    counts = [
+        HostIntegrationStateCount(0, 4, 1, TIME - 10),
+        HostIntegrationStateCount(0, 2, 1, TIME - 20),
+        HostIntegrationStateCount(6, 0, 1, TIME - 30),
+    ]
+    quality_response = data_quality(
+        [fact()], host_state_counts=counts, started_sessions=3, invalid_host_reports=2
+    )
+    assert quality_response.host_integration_invalid_report_count == 2
+    network = quality_response.host_integrations[0]
+    assert network.label == "Network" and network.state == "UNKNOWN_COVERAGE"
+    assert network.reason == "HOST_INTEGRATION_COVERAGE_INCOMPLETE"
+    assert (network.known_session_count, network.missing_session_count) == (2, 1)
+    assert network.coverage == pytest.approx(2 / 3)
+    assert network.state_counts == {"REGISTRATION_ACTIVE": 1, "REGISTRATION_ACTIVE_AND_OBSERVED": 1}
+    assert network.latest_snapshot_at_ms == TIME - 10
+    io = quality_response.host_integrations[6]
+    assert io.state == "UNKNOWN_COVERAGE" and io.state_counts == {"MODULE_INACTIVE": 1}
+    battery = quality_response.host_integrations[5]
+    assert battery.state == "UNAVAILABLE" and battery.reason == "HOST_INTEGRATION_NOT_REPORTED"
+    assert battery.state_counts == {} and battery.latest_snapshot_at_ms is None
+    coverage = quality_response.host_integration_coverage
+    assert coverage.state == "UNKNOWN_COVERAGE" and coverage.denominator == 21
+    assert coverage.numerator == 3 and coverage.coverage == pytest.approx(3 / 21)
+
+
+def test_host_integration_full_coverage_and_empty_windows_keep_explicit_states() -> None:
+    counts = [HostIntegrationStateCount(point, 4, 1, TIME) for point in range(7)]
+    complete = data_quality([fact()], host_state_counts=counts, started_sessions=1)
+    assert all(item.state == "PRESENT" for item in complete.host_integrations)
+    assert complete.host_integration_coverage.state == "PRESENT"
+    assert complete.host_integration_coverage.value == 1
+
+    # Sessions that never started in the window cannot carry host integration evidence.
+    unreported = data_quality([fact()])
+    assert all(
+        item.state == "UNAVAILABLE" and item.reason == "SESSION_ID_NOT_PROVIDED"
+        for item in unreported.host_integrations
+    )
+    assert unreported.host_integration_coverage.state == "UNAVAILABLE"
+
+    empty = data_quality([])
+    assert all(item.state == "NO_DATA" for item in empty.host_integrations)
+    assert empty.host_integration_coverage.state == "NO_DATA"
 
 
 def test_issue_resource_distributions_are_weighted_and_keep_missing_coverage() -> None:
@@ -160,7 +301,7 @@ def test_entirely_unavailable_scene_uses_its_actual_evidence_state(
 def test_missing_invalid_or_empty_health_cannot_be_zero(changes: dict[str, object]) -> None:
     facts = [fact(**changes)]
     result = build_release_health("r", PRINCIPAL, facts, "new", "old", TIME - 1, TIME + 1, 1000, 1)
-    quality = build_data_quality("r", PRINCIPAL, facts, "new", TIME - 1, TIME + 1, 1000)
+    quality = data_quality(facts)
     assert result.new_release.metrics.sdk_drop_rate.state == "UNAVAILABLE"
     assert result.new_release.metrics.sdk_drop_rate.value is None
     assert result.new_release.metrics.affected_installation_ratio.value is None
@@ -286,7 +427,7 @@ def test_rotation_is_explicit_in_issue_distributions_trend_and_quality() -> None
     fingerprints = build_top_fingerprints("r", PRINCIPAL, facts, "new", TIME - 1, TIME + 1, 10)
     assert fingerprints.items[0].affected_installation_count is None
     assert fingerprints.installation_reason == issue.reason
-    quality = build_data_quality("r", PRINCIPAL, facts, "new", TIME - 1, TIME + 1, 1000)
+    quality = data_quality(facts)
     assert quality.installation_identity.reason == issue.reason
 
 

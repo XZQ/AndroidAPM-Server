@@ -6,10 +6,12 @@ import { canInvestigate } from "../../permissions";
 import { getTrace, getTraces } from "../../productApi";
 import type { SpanObservation } from "../../productTypes";
 import type { ConsoleContextValue } from "../context";
-import { EmptyPanel, ErrorPanel, LoadingPanel, PageHeader } from "../Primitives";
+import { EmptyPanel, ErrorPanel, LoadingPanel, PageHeader, SectionHeading } from "../Primitives";
 import { useProductRead } from "../useProductRead";
 
 const formatDurationMs = (value: number | null) => value === null ? "—" : `${formatNumber(value, 3)} ms`;
+
+const formatSpanRef = (value: string | null) => value === null ? "—" : `${value.slice(0, 8)}…${value.slice(-4)}`;
 
 export function TracesPage() {
   const { session } = useOutletContext<ConsoleContextValue>();
@@ -54,6 +56,7 @@ function TraceDetailView({ id }: { id: string }) {
   const width = Math.max(1, end - start);
   return <div className="console-page"><PageHeader title="Trace 详情" description={id} backTo={`${appPath}/traces`} /><section className="console-panel"><StateBadge state={data.summary.state} /><p>{data.summary.coverageState} · Span {data.summary.spanCount} · 可用起止 {data.summary.timingAvailableCount} · 孤立 {data.summary.orphanCount} · 关系异常 {data.summary.invalidRelationCount}</p><p>观测跨度 {formatDurationMs(data.summary.durationMs)}。缺少真实起止的 Span 不绘制时间条。</p></section>
     <section className="console-panel product-table"><table><thead><tr><th>Span / 父节点</th><th>关系 / 状态</th><th>真实时间线</th><th>起止时间</th><th>单调时长</th><th>证据</th></tr></thead><tbody>{data.spans.map((span) => <tr key={span.eventId}><th style={{ paddingLeft: `${12 + depth(span, spansById) * 16}px` }}>{span.name}<small>{span.spanId} / {span.parentSpanId ?? "ROOT"}</small></th><td>{span.relationState}<small>{span.status} · {span.timingState}{span.late ? " · LATE" : ""}</small></td><td>{span.timingState === "AVAILABLE" && span.startMs !== null && span.endMs !== null ? <div className="span-track" aria-label={`${span.name} 起始 ${span.startMs - start} ms，结束 ${span.endMs - start} ms`}><span style={{ marginLeft: `${(span.startMs - start) / width * 100}%`, width: `${(span.endMs - span.startMs) / width * 100}%` }} /></div> : "不可用"}</td><td>{span.startMs === null ? "—" : formatDateTime(span.startMs)}<small>{span.endMs === null ? "—" : formatDateTime(span.endMs)}</small></td><td>{formatDurationMs(span.durationMs)}</td><td><Link to={`${appPath}/events/${encodeURIComponent(span.eventId)}`}>事件详情</Link><small>自定义属性 {span.customAttributeCount} 项，原文需审计读取</small></td></tr>)}</tbody></table></section>
+    <section className="console-panel product-table"><SectionHeading title="携带同一 Trace 的关联事件" meta={<span>{data.associatedEvents.length} 条</span>} /><p>仅列出事件自身声明了相同 traceId 的事件；未声明 traceId 的事件不会被推断关联。</p>{data.associatedEvents.length === 0 ? <p>当前窗口内没有声明该 Trace 的事件。</p> : <table><thead><tr><th>事件</th><th>Span</th><th>发生时间</th><th>版本</th></tr></thead><tbody>{data.associatedEvents.map((event) => <tr key={event.eventId}><th><Link to={`${appPath}/events/${encodeURIComponent(event.eventId)}`}>{event.module}/{event.name}</Link></th><td>{formatSpanRef(event.spanId)}</td><td>{formatDateTime(event.occurrenceTimestampMs)}</td><td>{event.appVersion ?? "—"}</td></tr>)}</tbody></table>}{data.associatedEventsTruncated && <p>仅展示最近 200 条关联事件，请缩小时间窗口。</p>}</section>
   </div>;
 }
 

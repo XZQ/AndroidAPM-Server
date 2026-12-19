@@ -7,7 +7,19 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
-from sqlalchemy import BigInteger, Integer, Select, and_, case, func, literal, or_, select, text
+from sqlalchemy import (
+    BigInteger,
+    Integer,
+    Select,
+    and_,
+    case,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Result, RowMapping
 from sqlalchemy.exc import DBAPIError
@@ -20,10 +32,16 @@ from androidapm_server.constants import (
     EVIDENCE_RETENTION_UNKNOWN,
 )
 from androidapm_server.db.models import InboxEvent, ReleaseDecision
+from androidapm_server.domain import IdentityQuality
 from androidapm_server.errors import ApiError
 from androidapm_server.query_auth import QueryPrincipal
 
 QUERY_TIMEOUT_SECONDS = 5.0
+CAPTURE_CAPABILITY_COLUMNS = (
+    ("javaCrashCaptureAvailable", "java_crash_capture_available"),
+    ("nativeCrashCaptureAvailable", "native_crash_capture_available"),
+    ("anrCaptureAvailable", "anr_capture_available"),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +76,136 @@ class QueryFact:
     session_start_valid: bool = False
     device_model: str | None = None
     os_version: str | None = None
+    java_crash_capture_available: bool | None = None
+    native_crash_capture_available: bool | None = None
+    anr_capture_available: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HostIntegrationStateCount:
+    """Started sessions whose newest valid report for one point recorded one state."""
+
+    point: int
+    state: int
+    session_count: int
+    latest_snapshot_at_ms: int
+
+
+async def summarize_host_integrations(
+    session: AsyncSession,
+    principal: QueryPrincipal,
+    from_ms: int,
+    to_ms: int,
+    *,
+    release_version: str | None = None,
+) -> tuple[list[HostIntegrationStateCount], int, int]:
+    """Reduce host integration evidence in SQL to catalog-bounded per-state counts.
+
+    Returns ``(per-point/state counts, started sessions, invalid reports)``. A runtime
+    session is one with a valid standard ``session_start`` in the window, the same
+    denominator as the session rates; only the newest valid report per session and
+    point counts, so neither the number of sessions nor of snapshots can exceed a
+    row budget. Unregistered points or states are counted, never interpreted.
+    """
+    registered = InboxEvent.normalized_json["registered_fields"]
+    scope = list(_scope_window_predicates(principal, from_ms, to_ms))
+    if release_version is not None:
+        scope.append(InboxEvent.app_version == release_version)
+    occurrence_bound = InboxEvent.release_identity_quality == (
+        IdentityQuality.OCCURRENCE_BOUND.value
+    )
+    session_bound = and_(
+        InboxEvent.session_identity_quality == IdentityQuality.OCCURRENCE_BOUND.value,
+        InboxEvent.session_hmac.is_not(None),
+    )
+    started = (
+        select(
+            InboxEvent.session_hmac_key_version.label("key_version"),
+            InboxEvent.session_hmac.label("session_hmac"),
+        )
+        .where(
+            *scope,
+            occurrence_bound,
+            session_bound,
+            InboxEvent.payload_json["module"].as_string() == "core",
+            InboxEvent.payload_json["name"].as_string() == "session_start",
+            sql_cast(registered["session_schema_version"].as_string(), BigInteger) == 1,
+            sql_cast(registered["session_count"].as_string(), BigInteger) == 1,
+        )
+        .distinct()
+        .subquery()
+    )
+    point = sql_cast(registered["integration_point"].as_string(), BigInteger)
+    state = sql_cast(registered["integration_state"].as_string(), BigInteger)
+    reports = (
+        *scope,
+        occurrence_bound,
+        session_bound,
+        InboxEvent.payload_json["module"].as_string() == "core",
+        InboxEvent.payload_json["name"].as_string() == "host_integration",
+    )
+    invalid_reports = (
+        await _execute_bounded(
+            session, select(func.count()).where(*reports, or_(point.is_(None), state.is_(None)))
+        )
+    ).scalar_one()
+    candidates = (
+        select(
+            InboxEvent.id.label("id"),
+            InboxEvent.session_hmac_key_version.label("key_version"),
+            InboxEvent.session_hmac.label("session_hmac"),
+            point.label("point"),
+            state.label("state"),
+            InboxEvent.occurrence_timestamp_ms.label("occurred_at_ms"),
+        )
+        .where(*reports, point.is_not(None), state.is_not(None))
+        .subquery()
+    )
+    ranked = (
+        select(
+            candidates.c.key_version,
+            candidates.c.session_hmac,
+            candidates.c.point,
+            candidates.c.state,
+            candidates.c.occurred_at_ms,
+            func.row_number()
+            .over(
+                partition_by=(
+                    candidates.c.key_version,
+                    candidates.c.session_hmac,
+                    candidates.c.point,
+                ),
+                order_by=(candidates.c.occurred_at_ms.desc(), candidates.c.id.desc()),
+            )
+            .label("rank"),
+        )
+        .subquery()
+    )
+    in_started = exists().where(
+        started.c.key_version == ranked.c.key_version,
+        started.c.session_hmac == ranked.c.session_hmac,
+    )
+    rows = (
+        await _execute_bounded(
+            session,
+            select(
+                ranked.c.point,
+                ranked.c.state,
+                func.count(),
+                func.max(ranked.c.occurred_at_ms),
+            )
+            .where(ranked.c.rank == 1, in_started)
+            .group_by(ranked.c.point, ranked.c.state),
+        )
+    ).all()
+    started_sessions = (
+        await _execute_bounded(session, select(func.count()).select_from(started))
+    ).scalar_one()
+    counts = [
+        HostIntegrationStateCount(int(row[0]), int(row[1]), int(row[2]), int(row[3]))
+        for row in rows
+    ]
+    return counts, int(started_sessions), int(invalid_reports)
 
 
 async def resolve_issue_fingerprint(
@@ -113,6 +261,7 @@ async def load_window_facts(
     device_os_presence_only: bool = False,
     include_envelope_dims: bool = True,
     include_fingerprint: bool = True,
+    include_capture_capability: bool = False,
 ) -> list[QueryFact]:
     """Reduce filtered events in SQL; project only the dimensions required by the caller."""
     registered = InboxEvent.normalized_json["registered_fields"]
@@ -145,6 +294,15 @@ async def load_window_facts(
         late.label("late"),
     ]
     static_selects: list[Any] = []
+    if include_capture_capability:
+        dimensions.extend(
+            _normalized_json_bool(registered[name], dialect).label(label)
+            for name, label in CAPTURE_CAPABILITY_COLUMNS
+        )
+    else:
+        static_selects.extend(
+            literal(None).label(label) for _, label in CAPTURE_CAPABILITY_COLUMNS
+        )
     if include_session:
         session_dim = (
             InboxEvent.session_hmac
@@ -403,6 +561,33 @@ async def list_scoped_events(
     return events[:limit], has_more
 
 
+async def list_trace_linked_events(
+    session: AsyncSession,
+    principal: QueryPrincipal,
+    from_ms: int,
+    to_ms: int,
+    release_version: str | None,
+    trace_id: str,
+    limit: int,
+) -> tuple[list[InboxEvent], bool]:
+    """Return the newest non-span events that declare this exact trace identity."""
+    statement: Select[tuple[InboxEvent]] = (
+        select(InboxEvent)
+        .where(
+            *_scope_window_predicates(principal, from_ms, to_ms),
+            InboxEvent.payload_json["module"].as_string() != "trace",
+            func.lower(InboxEvent.payload_json["fields"]["traceId"].as_string()) == trace_id,
+        )
+        .order_by(InboxEvent.occurrence_timestamp_ms.desc(), InboxEvent.id.desc())
+        .limit(limit + 1)
+    )
+    if release_version is not None:
+        statement = statement.where(InboxEvent.app_version == release_version)
+    events = list((await _execute_bounded(session, statement)).scalars().all())
+    has_more = len(events) > limit
+    return events[:limit], has_more
+
+
 async def get_scoped_event(
     session: AsyncSession,
     principal: QueryPrincipal,
@@ -487,7 +672,27 @@ def _fact_from_mapping(row: RowMapping) -> QueryFact:
         sdk_drop_count=_optional_int(row["sdk_drop_count"]),
         sdk_drop_rate=_optional_float(row["sdk_drop_rate"]),
         sdk_emit_count=_optional_int(row["sdk_emit_count"]),
+        java_crash_capture_available=_optional_bool(row["java_crash_capture_available"]),
+        native_crash_capture_available=_optional_bool(row["native_crash_capture_available"]),
+        anr_capture_available=_optional_bool(row["anr_capture_available"]),
     )
+
+
+def _normalized_json_bool(value: Any, dialect: str) -> Any:
+    """Read a normalized JSON boolean as a nullable SQL boolean on both engines."""
+    if dialect == "postgresql":
+        text_value = value.as_string()
+        return case(
+            (text_value == "true", True), (text_value == "false", False), else_=None
+        )
+    # SQLite json_extract yields 0/1 for JSON booleans instead of their text spelling.
+    number = sql_cast(value.as_string(), Integer)
+    return case((number == 1, True), (number == 0, False), else_=None)
+
+
+def _optional_bool(value: object) -> bool | None:
+    """Do not convert a missing channel, numeric placeholder, or arbitrary text to availability."""
+    return value if isinstance(value, bool) else None
 
 
 def _optional_int(value: object) -> int | None:

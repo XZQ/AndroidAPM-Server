@@ -1,7 +1,7 @@
 import { canInvestigate } from "../../permissions";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Braces, FileLock2, ShieldCheck } from "lucide-react";
-import { useOutletContext, useParams } from "react-router-dom";
+import { Link, useOutletContext, useParams } from "react-router-dom";
 
 import { getEventMetadata, getRawEvent } from "../../api";
 import { formatDateTime, shortId } from "../../format";
@@ -74,11 +74,13 @@ export function EventDetailPage() {
   if (metadata === null) return null;
 
   const item = metadata.event;
-  const facts: Array<[string, string]> = [
+  const facts: Array<[string, ReactNode]> = [
     ["会话身份", item.sessionIdentityQuality],
     ["设备型号", item.deviceModel ?? "未提供"],
     ["OS 版本", item.osVersion ?? "未提供"],
     ["事件 ID", item.eventId],
+    ["Trace", item.traceId === null ? "未声明" : <Link key="trace" to={`${appPath}/traces/${encodeURIComponent(item.traceId)}`}>{item.traceId.slice(0, 12)}…</Link>],
+    ["Span", item.spanId ?? "未声明"],
     ["发生时间", formatDateTime(item.occurrenceTimestampMs)],
     ["接收时间", formatDateTime(item.receivedAt)],
     ["模块 / 事件", `${item.module}/${item.name}`],
@@ -104,7 +106,7 @@ export function EventDetailPage() {
       <section className="console-panel event-metadata-panel">
         <SectionHeading title="事件元数据" meta={<span>L1 · 不含任意 payload</span>} />
         <dl className="event-fact-grid">
-          {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd title={value}>{value}</dd></div>)}
+          {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd title={typeof value === "string" ? value : undefined}>{value}</dd></div>)}
         </dl>
         <div className="field-state-strip">
           <strong>字段状态</strong>

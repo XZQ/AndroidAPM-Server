@@ -24,6 +24,7 @@ from androidapm_server.db.query import (
     list_scoped_events,
     load_window_facts,
     resolve_issue_fingerprint,
+    summarize_host_integrations,
 )
 from androidapm_server.db.session import get_session
 from androidapm_server.errors import ApiError
@@ -99,6 +100,7 @@ async def get_release_health(
         include_scene=False,
         include_device_os=False,
         include_envelope_dims=False,
+        include_capture_capability=True,
     )
     no_store(response)
     return build_release_health(
@@ -208,7 +210,7 @@ async def get_data_quality(
     to_ms: Annotated[int, Query(alias="toMs")],
     release_version: Annotated[str | None, Query(alias="releaseVersion")] = None,
 ) -> DataQualityResponse:
-    """Expose explicit identity, SDK-health, late-data, and pipeline quality states."""
+    """Expose explicit identity, SDK-health, late-data, host-integration, and pipeline states."""
     _reject_scope_parameters(request)
     principal = await authenticate_query_request(session, request, settings)
     _validate_window(from_ms, to_ms, settings)
@@ -231,6 +233,13 @@ async def get_data_quality(
         device_os_presence_only=True,
         include_fingerprint=False,
     )
+    host_state_counts, started_sessions, invalid_host_reports = await summarize_host_integrations(
+        session,
+        principal,
+        from_ms,
+        to_ms,
+        release_version=release_version,
+    )
     no_store(response)
     return build_data_quality(
         request.state.request_id,
@@ -240,6 +249,9 @@ async def get_data_quality(
         from_ms,
         to_ms,
         settings.query_late_after_seconds * 1_000,
+        host_state_counts=host_state_counts,
+        started_sessions=started_sessions,
+        invalid_host_reports=invalid_host_reports,
     )
 
 

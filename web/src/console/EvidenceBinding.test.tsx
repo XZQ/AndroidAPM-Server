@@ -33,7 +33,7 @@ function health(release: string, crashes: number) {
 }
 
 function metadata(id: string) {
-  return { requestId: id, scope, schemaVersion: "3", protocol: "protobuf", fieldStates: {}, event: { eventId: id, module: "crash", name: `crash-${id}`, eventFamily: "JAVA_CRASH", occurrenceTimestampMs: 1000, receivedAt: "2026-09-07T00:00:00Z", incidentFingerprint: null, installationHmac: null } };
+  return { requestId: id, scope, schemaVersion: "3", protocol: "protobuf", fieldStates: {}, event: { eventId: id, module: "crash", name: `crash-${id}`, eventFamily: "JAVA_CRASH", occurrenceTimestampMs: 1000, receivedAt: "2026-09-07T00:00:00Z", incidentFingerprint: null, installationHmac: null, traceId: null, spanId: null } };
 }
 
 function dataQuality(state = "DEGRADED") {
@@ -49,6 +49,9 @@ function dataQuality(state = "DEGRADED") {
     inboxStatusCounts: {},
     releaseIdentity: { state: "PRESENT", value: 1, numerator: 10, denominator: 10, sampleCount: 10, coverage: 1, asOfMs: 2000, source: "durable_inbox", reason: null },
     installationIdentity: { state: "PRESENT", value: 1, numerator: 10, denominator: 10, sampleCount: 10, coverage: 1, asOfMs: 2000, source: "durable_inbox", reason: null },
+    hostIntegrations: [],
+    hostIntegrationInvalidReportCount: 0,
+    hostIntegrationCoverage: { state: "UNAVAILABLE", value: null, numerator: null, denominator: null, sampleCount: 0, coverage: null, asOfMs: 2000, source: "durable_inbox", reason: "HOST_INTEGRATION_NOT_REPORTED" },
     sdkHealth: { state: "PRESENT", value: 0, numerator: 0, denominator: 10, sampleCount: 10, coverage: 1, asOfMs: 2000, source: "durable_inbox", reason: null },
     lateData: { state: "ZERO", value: 0, numerator: 0, denominator: 10, sampleCount: 10, coverage: 1, asOfMs: 2000, source: "durable_inbox", reason: null },
   };

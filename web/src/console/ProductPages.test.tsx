@@ -41,7 +41,7 @@ function setup(page: string, role = "admin", extra?: (path: string, init?: Reque
     if (path === "/v1/manage/configs") return json({ signingConfigured: true, publicKey: "public-only", keyId: "test-key", items: [{ revision: 1, payload: { enabled: false }, rolloutBasisPoints: 10000, active: true }] });
     if (path === "/v1/manage/audit") return json({ items: [] });
     if (path.startsWith("/v1/query/events?")) return json({ requestId: "events", scope, items: [], nextCursor: null });
-    if (path.startsWith("/v1/query/traces/")) return json({ summary, spans: [{ eventId: "span-event", traceId: summary.traceId, spanId: "2".repeat(16), parentSpanId: null, name: "checkout", status: "OK", durationMs: 100, startMs: 1000, endMs: 1100, timingState: "AVAILABLE", relationState: "ROOT", customAttributeCount: 1, occurrenceTimestampMs: 1100, late: false }] });
+    if (path.startsWith("/v1/query/traces/")) return json({ summary, associatedEvents: [{ eventId: "linked-event", module: "network", name: "network_request", eventFamily: "NETWORK_REQUEST", appVersion: "2.0.0", appBuild: null, versionCode: null, variant: null, releaseIdentityQuality: "OCCURRENCE_BOUND", installationIdentityQuality: "OCCURRENCE_BOUND", installationHmac: null, sessionIdentityQuality: "OCCURRENCE_BOUND", deviceModel: null, osVersion: null, occurrenceTimestampMs: 1050, collectionTimestampMs: null, receivedAt: "2026-09-07T00:00:00Z", timestampQuality: "OCCURRENCE", scene: null, processName: null, threadName: null, foreground: null, incidentFingerprint: null, traceId: summary.traceId, spanId: "3".repeat(16), inboxStatus: "delivered", symbolization: null }], associatedEventsTruncated: false, spans: [{ eventId: "span-event", traceId: summary.traceId, spanId: "2".repeat(16), parentSpanId: null, name: "checkout", status: "OK", durationMs: 100, startMs: 1000, endMs: 1100, timingState: "AVAILABLE", relationState: "ROOT", customAttributeCount: 1, occurrenceTimestampMs: 1100, late: false }] });
     if (path.startsWith("/v1/query/traces?")) return json({ state: "PRESENT", sampleCount: 1, invalidSpanCount: 0, expiredSpanCount: 0, traceCount: 1, durationSampleCount: 1, meanSpanDurationMs: 100, p95SpanDurationMs: 100, items: [summary], truncated: false });
     return json({ message: `unexpected ${path}` }, 404);
   });
@@ -140,6 +140,8 @@ it("restores a Trace deep link with actual timing and audited-event navigation",
   await screen.findByRole("heading", { name: "Trace 详情" });
   expect(screen.getByLabelText("checkout 起始 0 ms，结束 100 ms")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "事件详情" })).toHaveAttribute("href", "/apps/com.example/events/span-event");
+  expect(screen.getByRole("link", { name: "network/network_request" })).toHaveAttribute("href", "/apps/com.example/events/linked-event");
+  expect(screen.getByText("1 条")).toBeInTheDocument();
 });
 
 it("never sends Trace requests for a viewer opening a deep link", async () => {
@@ -175,6 +177,38 @@ it("surfaces a specific client-side error for invalid config JSON without postin
   fireEvent.click(screen.getByRole("button", { name: "发布签名配置" }));
   expect(await screen.findByText(/配置 JSON 无效/)).toBeInTheDocument();
   expect(posts.some((item) => item.path === "/v1/manage/configs")).toBe(false);
+});
+
+const partial = { state: "UNKNOWN_COVERAGE", value: null, numerator: 2, denominator: 3, sampleCount: 2, coverage: 2 / 3, asOfMs: 2000, source: "durable_inbox", reason: "HOST_INTEGRATION_COVERAGE_INCOMPLETE" };
+
+it("reports host integration evidence per point without treating unreported sessions as wired", async () => {
+  setup("quality", "admin", (path) => path.startsWith("/v1/query/data-quality?") ? json({
+    requestId: "dq", scope, window: { fromMs: 1000, toMs: 2000 }, releaseVersion: null, state: "UNKNOWN_COVERAGE", sampleCount: 3,
+    protocolCounts: {}, schemaVersionCounts: {}, inboxStatusCounts: {},
+    releaseIdentity: partial, installationIdentity: partial, sessionIdentity: partial, deviceModelCoverage: partial, osVersionCoverage: partial, sdkHealth: partial, lateData: partial,
+    hostIntegrationInvalidReportCount: 1, hostIntegrationCoverage: partial,
+    hostIntegrations: [
+      { point: "0", label: "Network", state: "UNKNOWN_COVERAGE", reason: "HOST_INTEGRATION_COVERAGE_INCOMPLETE", knownSessionCount: 2, totalSessionCount: 3, missingSessionCount: 1, coverage: 2 / 3, latestSnapshotAtMs: 2000, stateCounts: { REGISTRATION_ACTIVE: 1, OBSERVED: 1 } },
+      { point: "5", label: "Battery", state: "UNAVAILABLE", reason: "HOST_INTEGRATION_NOT_REPORTED", knownSessionCount: 0, totalSessionCount: 3, missingSessionCount: 3, coverage: 0, latestSnapshotAtMs: null, stateCounts: {} },
+    ],
+  }) : undefined);
+  await screen.findByRole("heading", { name: "宿主接线" });
+  expect(screen.getByText("Network")).toBeInTheDocument();
+  expect(screen.getByText("2 / 3")).toBeInTheDocument();
+  expect(screen.getByText("REGISTRATION_ACTIVE 1 · OBSERVED 1")).toBeInTheDocument();
+  expect(screen.getAllByText("当前窗口没有宿主接线快照").length).toBeGreaterThan(0);
+  expect(screen.getByText(/状态快照 1 份未计入/)).toBeInTheDocument();
+});
+
+it("links an event only to the Trace it declared", async () => {
+  const traceId = "a".repeat(32);
+  setup(`events/${traceId}`, "admin", (path) => path === `/v1/query/events/${traceId}` ? json({
+    requestId: traceId, scope, schemaVersion: "3", protocol: "protobuf", fieldStates: {},
+    event: { eventId: traceId, module: "network", name: "network_request", eventFamily: "NETWORK", appVersion: "2.0.0", appBuild: null, versionCode: null, variant: null, releaseIdentityQuality: "OCCURRENCE_BOUND", installationIdentityQuality: "OCCURRENCE_BOUND", installationHmac: null, sessionIdentityQuality: "OCCURRENCE_BOUND", deviceModel: null, osVersion: null, occurrenceTimestampMs: 1000, collectionTimestampMs: null, receivedAt: "2026-09-07T00:00:00Z", timestampQuality: "OCCURRENCE", scene: null, processName: null, threadName: null, foreground: null, incidentFingerprint: null, traceId, spanId: "b".repeat(16), inboxStatus: "delivered", symbolization: null },
+  }) : undefined);
+  await screen.findByRole("heading", { name: "network/network_request" });
+  expect(screen.getByRole("link", { name: "aaaaaaaaaaaa…" })).toHaveAttribute("href", `/apps/com.example/traces/${traceId}`);
+  expect(screen.getByText("b".repeat(16))).toBeInTheDocument();
 });
 
 function json(body: unknown, status = 200): Promise<Response> {

@@ -129,6 +129,7 @@ EVENT_FAMILIES: dict[tuple[str, str], str] = {
     ("crash", "app_exit"): "APP_EXIT",
     ("core", "sdk_health"): "SDK_HEALTH",
     ("core", "session_start"): "SESSION_START",
+    ("core", "host_integration"): "HOST_INTEGRATION",
 }
 
 QUERY_RAW_PURPOSES = frozenset(

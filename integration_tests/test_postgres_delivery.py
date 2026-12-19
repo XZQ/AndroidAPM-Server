@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import os
 import subprocess
 import uuid
@@ -19,9 +21,12 @@ from androidapm_server.db.artifacts import register_artifact
 from androidapm_server.db.inbox import insert_batch
 from androidapm_server.db.leases import lease_write_time
 from androidapm_server.db.models import InboxEvent, ReleaseDecision, SymbolArtifact, Tenant
+from androidapm_server.db.query import summarize_host_integrations
 from androidapm_server.db.worker import claim_batch, mark_delivered
-from androidapm_server.domain import ApmEvent, IngestMetadata
+from androidapm_server.domain import ApmEvent, IngestMetadata, OccurrenceContext
 from androidapm_server.errors import ApiError
+from androidapm_server.identity import InstallationHmacKeyRing
+from androidapm_server.query_auth import QueryPrincipal
 
 POSTGRES_URL = os.environ.get("APM_TEST_POSTGRES_URL")
 pytestmark = pytest.mark.skipif(not POSTGRES_URL, reason="APM_TEST_POSTGRES_URL is required")
@@ -311,3 +316,99 @@ async def test_lease_expiry_is_fenced_by_database_clock_not_host_clock(
     async with factory() as session:
         await session.execute(delete(InboxEvent).where(InboxEvent.tenant_id == tenant_id))
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_postgres_reduces_host_integration_reports_in_sql(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """The window-function reduction must match the SQLite regression on real PostgreSQL."""
+    tenant = f"host-{uuid.uuid4().hex}"
+    started = "5b3bd3a7-08ea-4f07-9a47-e04ecaeef009"
+    never_started = "b67f341b-d22d-4978-8a40-a036ae61cb16"
+    key_ring = InstallationHmacKeyRing.parse(
+        json.dumps({"v1": base64.b64encode(b"k" * 32).decode()}), "v1"
+    )
+    base_ms = 1_700_000_000_000
+
+    def core(
+        event_id: str, name: str, fields: dict[str, object], session_id: str, *, ms: int = base_ms
+    ) -> ApmEvent:
+        return ApmEvent(
+            timestamp=ms,
+            event_id=event_id,
+            module="core",
+            name=name,
+            kind="METRIC",
+            severity="INFO",
+            priority="NORMAL",
+            process_name="integration",
+            thread_name="test",
+            fields=fields,
+            occurrence=OccurrenceContext(
+                service_version="7.0.0",
+                version_code="7",
+                app_build="build-7",
+                variant="release",
+                installation_id="installation-1",
+                session_id=session_id,
+            ),
+        )
+
+    try:
+        async with factory() as session:
+            session.add(Tenant(id=tenant, name="Synthetic host integration"))
+            await session.commit()
+        async with factory() as session:
+            await insert_batch(
+                session,
+                metadata(tenant, "host-integration"),
+                [
+                    core(
+                        "start",
+                        "session_start",
+                        {"session_schema_version": 1, "session_count": 1},
+                        started,
+                    ),
+                    core(
+                        "older",
+                        "host_integration",
+                        {"integration_point": 0, "integration_state": 1},
+                        started,
+                        ms=base_ms - 5_000,
+                    ),
+                    core(
+                        "newest",
+                        "host_integration",
+                        {"integration_point": 0, "integration_state": 4},
+                        started,
+                    ),
+                    core(
+                        "unregistered",
+                        "host_integration",
+                        {"integration_point": 9, "integration_state": 4},
+                        started,
+                    ),
+                    core(
+                        "no-start",
+                        "host_integration",
+                        {"integration_point": 1, "integration_state": 4},
+                        never_started,
+                    ),
+                ],
+                key_ring,
+            )
+            await session.commit()
+        principal = QueryPrincipal(tenant, "key", "integration.test", "ci", "viewer", None)
+        async with factory() as session:
+            counts, started_sessions, invalid = await summarize_host_integrations(
+                session, principal, base_ms - 60_000, base_ms + 60_000
+            )
+        assert started_sessions == 1 and invalid == 1
+        assert [(count.point, count.state, count.session_count) for count in counts] == [(0, 4, 1)]
+        assert counts[0].latest_snapshot_at_ms == base_ms
+    finally:
+        async with factory() as session:
+            await session.execute(delete(InboxEvent).where(InboxEvent.tenant_id == tenant))
+            await session.execute(delete(Tenant).where(Tenant.id == tenant))
+            await session.commit()

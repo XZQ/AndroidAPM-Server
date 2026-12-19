@@ -629,11 +629,41 @@ EVENT_CATALOG: tuple[EventContract, ...] = tuple(
                 ("battery_drain", "快速掉电"),
             ),
         ),
-        ("core", (("sdk_health", "SDK 自监控"), ("session_start", "标准 Telemetry 会话开始"))),
+        (
+            "core",
+            (
+                ("sdk_health", "SDK 自监控"),
+                ("session_start", "标准 Telemetry 会话开始"),
+                ("host_integration", "宿主接线快照"),
+            ),
+        ),
     )
     for name, label in events
 )
 PERFORMANCE_EVENTS = frozenset((event.module, event.name) for event in EVENT_CATALOG)
+
+# Wire values are the ordinals of the client's HostIntegrationPoint / HostIntegrationState enums.
+HOST_INTEGRATION_POINTS: tuple[tuple[str, str], ...] = (
+    ("0", "Network"),
+    ("1", "SQLite"),
+    ("2", "IPC"),
+    ("3", "WebView"),
+    ("4", "线程池"),
+    ("5", "Battery"),
+    ("6", "IO"),
+)
+HOST_INTEGRATION_STATES: tuple[tuple[str, str], ...] = (
+    ("0", "MODULE_INACTIVE"),
+    ("1", "NO_RUNTIME_EVIDENCE"),
+    ("2", "REGISTRATION_ACTIVE"),
+    ("3", "OBSERVED"),
+    ("4", "REGISTRATION_ACTIVE_AND_OBSERVED"),
+)
+CAPTURE_CAPABILITY_FIELDS: tuple[tuple[str, str], ...] = (
+    ("javaCrashCaptureAvailable", "Java Crash 采集可用"),
+    ("nativeCrashCaptureAvailable", "现场 Native 采集可用"),
+    ("anrCaptureAvailable", "ANR 采集可用"),
+)
 
 DIMENSION_FIELDS: tuple[DimensionField, ...] = (
     DimensionField("fps", "fps_stats", "dropSeverity", "丢帧等级", "integer", ("0", "1", "2", "3")),
@@ -719,4 +749,25 @@ DIMENSION_FIELDS: tuple[DimensionField, ...] = (
         DimensionField("launch", name, "isColdStart", "冷启动标记", "boolean")
         for name in ("cold_start", "hot_start", "warm_start", "first_frame_rendered")
     ),
+    *(
+        DimensionField("core", "sdk_health", name, label, "boolean")
+        for name, label in CAPTURE_CAPABILITY_FIELDS
+    ),
+    DimensionField(
+        "core",
+        "host_integration",
+        "integration_point",
+        "宿主接线点",
+        "integer",
+        tuple(value for value, _ in HOST_INTEGRATION_POINTS),
+    ),
+    DimensionField(
+        "core",
+        "host_integration",
+        "integration_state",
+        "宿主接线状态",
+        "integer",
+        tuple(value for value, _ in HOST_INTEGRATION_STATES),
+    ),
+    DimensionField("core", "host_integration", "module_active", "宿主模块运行", "boolean"),
 )

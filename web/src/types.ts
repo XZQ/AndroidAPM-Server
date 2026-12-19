@@ -194,6 +194,22 @@ export interface DataQuality {
   osVersionCoverage: MetricResult;
   sdkHealth: MetricResult;
   lateData: MetricResult;
+  hostIntegrations: HostIntegrationSummary[];
+  hostIntegrationInvalidReportCount: number;
+  hostIntegrationCoverage: MetricResult;
+}
+
+export interface HostIntegrationSummary {
+  point: string;
+  label: string;
+  state: QueryState;
+  reason: string | null;
+  knownSessionCount: number;
+  totalSessionCount: number;
+  missingSessionCount: number;
+  coverage: number | null;
+  latestSnapshotAtMs: number | null;
+  stateCounts: Record<string, number>;
 }
 
 export interface SymbolizationSummary {
@@ -228,6 +244,8 @@ export interface EventSummary {
   threadName: string | null;
   foreground: boolean | null;
   incidentFingerprint: string | null;
+  traceId: string | null;
+  spanId: string | null;
   inboxStatus: string;
   symbolization: SymbolizationSummary | null;
 }
