@@ -60,7 +60,7 @@ from androidapm_server.performance import PerformanceResponse, build_performance
 from androidapm_server.performance_catalog import PERFORMANCE_BY_ID
 from androidapm_server.query import QueryModel, scope_for
 from androidapm_server.query_auth import QueryPrincipal, generate_query_key, require_admin
-from androidapm_server.remote_config import sign_config
+from androidapm_server.remote_config import REMOTE_CONFIG_MAX_BYTES, sign_config
 from androidapm_server.timeutil import as_utc
 from androidapm_server.web_auth import authenticate_query_request
 
@@ -69,7 +69,6 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 Configuration = Annotated[Settings, Depends(get_settings)]
 MANAGEMENT_LIST_LIMIT = 100
 KEY_LIMIT = 200
-REMOTE_CONFIG_MAX_BYTES = 16_384
 KEY_MODELS: dict[str, type[QueryKey] | type[IngestKey] | type[CiKey]] = {
     "query": QueryKey,
     "ingest": IngestKey,

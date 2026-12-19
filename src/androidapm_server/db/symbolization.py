@@ -516,7 +516,7 @@ def _has_symbol_identity(
     """Require the complete exact-match identity before blocking raw crash export."""
     if (
         not stack
-        or inbox.release_identity_quality != "OCCURRENCE_BOUND"
+        or inbox.release_identity_quality != IdentityQuality.OCCURRENCE_BOUND.value
         or not inbox.version_code
         or not inbox.app_build
         or not inbox.variant

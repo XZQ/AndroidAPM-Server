@@ -41,7 +41,11 @@ from androidapm_server.normalization import normalize_event
 from androidapm_server.performance import percentile
 from androidapm_server.performance_catalog import PERFORMANCE_FIELDS
 from androidapm_server.query_auth import QueryPrincipal, generate_query_key
-from androidapm_server.remote_config import generate_signing_keypair, verify_envelope
+from androidapm_server.remote_config import (
+    REMOTE_CONFIG_MAX_BYTES,
+    generate_signing_keypair,
+    verify_envelope,
+)
 
 Factory = async_sessionmaker[AsyncSession]
 BACKFILL_SCRIPT = Path(__file__).resolve().parents[1] / "scripts/backfill_performance.py"
@@ -754,6 +758,63 @@ async def test_cli_audits_are_visible_in_scoped_management_trail(
     actions = {item["action"] for item in audit}
     assert "ci_key.create" in actions
     assert "remote_config.publish" in actions
+
+
+async def test_cli_publish_config_enforces_the_web_payload_limit(
+    product: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Both publish paths must bound what every client later downloads."""
+    _, factory, _, settings = product
+    monkeypatch.setattr(admin, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(admin, "get_settings", lambda: settings)
+    payload_file = tmp_path / "payload.json"
+    payload_file.write_text(json.dumps({"blob": "x" * REMOTE_CONFIG_MAX_BYTES}), encoding="utf-8")
+    with pytest.raises(ValueError, match="exceeds"):
+        await admin.publish_config(
+            argparse.Namespace(
+                tenant_id="a",
+                app_id="app",
+                environment="local",
+                payload=payload_file,
+                expires_hours=24,
+                rollout_basis_points=10_000,
+                created_by="local-admin-cli",
+            )
+        )
+    async with factory() as session:
+        assert (
+            await session.scalar(
+                select(AuditLog).where(AuditLog.action == "remote_config.publish")
+            )
+            is None
+        )
+
+
+async def test_cli_requeue_rejects_a_blank_actor_before_touching_rows(
+    product: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty operator must not pass the audit guard as ``admin-cli:``."""
+    _, factory, _, settings = product
+    monkeypatch.setattr(admin, "get_session_factory", lambda: factory)
+    monkeypatch.setattr(admin, "get_settings", lambda: settings)
+    with pytest.raises(ValueError, match="actor"):
+        await admin.requeue_dead_letters(
+            argparse.Namespace(
+                tenant_id="a",
+                actor="   ",
+                app_id="app",
+                environment="local",
+                event_ids=None,
+                limit=10,
+            )
+        )
+    async with factory() as session:
+        assert (
+            await session.scalar(
+                select(AuditLog).where(AuditLog.action == "inbox.dead_letter.requeue")
+            )
+            is None
+        )
 
 
 async def test_performance_unknown_gc_sentinels_never_make_zero_and_limits(product: Any) -> None:

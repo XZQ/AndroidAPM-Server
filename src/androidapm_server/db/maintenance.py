@@ -56,7 +56,10 @@ async def check_inbox_capacity(session: AsyncSession, settings: Settings) -> Non
     try:
         async with asyncio.timeout(MAINTENANCE_TIMEOUT_SECONDS):
             if session.bind is not None and session.bind.dialect.name == "postgresql":
-                await session.execute(text("SELECT set_config('statement_timeout', '10000', true)"))
+                await session.execute(
+                    text("SELECT set_config('statement_timeout', :budget, true)"),
+                    {"budget": str(MAINTENANCE_TIMEOUT_SECONDS * 1000)},
+                )
                 await session.execute(
                     text("SELECT pg_advisory_xact_lock(:lock_id)"), {"lock_id": CAPACITY_LOCK_ID}
                 )
@@ -109,7 +112,10 @@ async def maintain_once(
     async with factory() as session:
         async with asyncio.timeout(MAINTENANCE_TIMEOUT_SECONDS):
             if session.bind is not None and session.bind.dialect.name == "postgresql":
-                await session.execute(text("SELECT set_config('statement_timeout', '10000', true)"))
+                await session.execute(
+                    text("SELECT set_config('statement_timeout', :budget, true)"),
+                    {"budget": str(MAINTENANCE_TIMEOUT_SECONDS * 1000)},
+                )
             unfinished = exists(
                 select(SymbolizationJob.id).where(
                     SymbolizationJob.inbox_event_id == InboxEvent.id,

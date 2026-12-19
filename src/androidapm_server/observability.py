@@ -59,7 +59,10 @@ async def refresh_inbox_metrics(session: AsyncSession, now: datetime | None = No
     try:
         async with asyncio.timeout(SNAPSHOT_TIMEOUT_SECONDS):
             if session.bind is not None and session.bind.dialect.name == "postgresql":
-                await session.execute(text("SELECT set_config('statement_timeout', '3000', true)"))
+                await session.execute(
+                    text("SELECT set_config('statement_timeout', :budget, true)"),
+                    {"budget": str(SNAPSHOT_TIMEOUT_SECONDS * 1000)},
+                )
             result = await session.execute(
                 select(
                     InboxEvent.status,

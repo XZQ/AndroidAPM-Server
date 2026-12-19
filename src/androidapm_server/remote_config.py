@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 from androidapm_server.timeutil import as_utc
 
 ROLLOUT_DENOMINATOR = 10_000
+REMOTE_CONFIG_MAX_BYTES = 16_384
 
 
 @dataclass(frozen=True, slots=True)

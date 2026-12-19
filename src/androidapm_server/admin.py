@@ -32,7 +32,11 @@ from androidapm_server.db.models import (
 )
 from androidapm_server.db.session import close_engine, get_session_factory
 from androidapm_server.query_auth import generate_query_key
-from androidapm_server.remote_config import generate_signing_keypair, sign_config
+from androidapm_server.remote_config import (
+    REMOTE_CONFIG_MAX_BYTES,
+    generate_signing_keypair,
+    sign_config,
+)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -251,6 +255,11 @@ async def publish_config(arguments: argparse.Namespace) -> int:
     payload = json.loads(arguments.payload.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("configuration payload must be a JSON object")
+    # The same bound as the Web publish path: every client downloads this revision.
+    if len(json.dumps(payload, allow_nan=False, ensure_ascii=False).encode()) > (
+        REMOTE_CONFIG_MAX_BYTES
+    ):
+        raise ValueError(f"configuration payload exceeds {REMOTE_CONFIG_MAX_BYTES} bytes")
 
     factory = get_session_factory()
     async with factory() as session:
@@ -320,6 +329,8 @@ async def requeue_dead_letters(arguments: argparse.Namespace) -> int:
     """Requeue unpruned dead-letter inbox rows within an audited scope."""
     if arguments.limit < 1 or arguments.limit > MAX_DEAD_LETTER_REQUEUE_LIMIT:
         raise ValueError(f"--limit must be between 1 and {MAX_DEAD_LETTER_REQUEUE_LIMIT}")
+    if not arguments.actor.strip():
+        raise ValueError("--actor must not be blank")
     async with get_session_factory()() as session:
         count = await requeue_dead_letter_rows(
             session,
