@@ -59,7 +59,7 @@ function requestPath(input: RequestInfo | URL): string {
 it.each(["new", "baseline"])("keeps the trust banner unavailable when the %s release fails quality gates", async (side) => {
   window.history.pushState({}, "", "/apps/com.example/overview");
   const metric = { state: "ZERO", value: 0, numerator: null, denominator: null, sampleCount: 1, coverage: 1, asOfMs: 2000, source: "durable_inbox", reason: null };
-  const metrics = Object.fromEntries(["javaCrashEvents", "nativeCrashEvents", "nativeTombstoneEvents", "anrEvents", "affectedInstallations", "activeInstallations", "affectedInstallationRatio", "sdkDropRate"].map((name) => [name, metric]));
+  const metrics = Object.fromEntries(["javaCrashEvents", "nativeCrashEvents", "nativeTombstoneEvents", "anrEvents", "affectedInstallations", "activeInstallations", "affectedInstallationRatio", "sdkDropRate", "crashFreeSessions", "anrFreeSessions"].map((name) => [name, metric]));
   const slice = (name: string) => ({ releaseVersion: name, state: side === name ? "UNAVAILABLE" : "PRESENT", eligibleSampleCount: 1, declaredSampleCount: 1, metrics });
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = requestPath(input);
@@ -79,7 +79,7 @@ it("never snaps baselineRelease equal to newRelease when discovery returns only 
   window.history.pushState({}, "", "/apps/com.example/overview");
   const healthUrls: string[] = [];
   const metric = { state: "ZERO", value: 0, numerator: null, denominator: null, sampleCount: 1, coverage: 1, asOfMs: 2000, source: "durable_inbox", reason: null };
-  const metrics = Object.fromEntries(["javaCrashEvents", "nativeCrashEvents", "nativeTombstoneEvents", "anrEvents", "affectedInstallations", "activeInstallations", "affectedInstallationRatio", "sdkDropRate"].map((name) => [name, metric]));
+  const metrics = Object.fromEntries(["javaCrashEvents", "nativeCrashEvents", "nativeTombstoneEvents", "anrEvents", "affectedInstallations", "activeInstallations", "affectedInstallationRatio", "sdkDropRate", "crashFreeSessions", "anrFreeSessions"].map((name) => [name, metric]));
   const slice = (name: string) => ({ releaseVersion: name, state: "PRESENT", eligibleSampleCount: 1, declaredSampleCount: 1, metrics });
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const path = requestPath(input);

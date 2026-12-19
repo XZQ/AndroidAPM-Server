@@ -2,17 +2,23 @@
 
 > 当前基线：2026-12-19，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
 
-## 2026-12-19 全仓审计第二轮 + 宿主接线特性收口（本地已验证，未部署）
+## 2026-12-19 全仓审计第二轮 + 宿主接线特性收口（本地已验证，未推送、未部署）
 
-审计起点 `25f1437`，工作区含未提交的宿主接线/采集能力/Trace 关联事件特性；本轮逐项修复并分组提交，迁移 head 前进至 `20261219_0012`（十二版）。
+审计起点 `25f1437`；工作区含另一会话未提交的宿主接线/采集能力/Trace 关联事件特性，本轮按「逐个修复、验证、提交」分组落地为 7 个提交，迁移 head 前进至 `20261219_0012`（十二版）。**首尔线上仍为 `94abea0`，以下全部未部署；远端 CI 状态未核验（本机无 `gh`）。**
 
-- **特性收口（`feat`）**：`core/host_integration` + 3 个采集能力布尔注册为固定类别（事件 66→67、类别 29→35、数值契约仍 246）；宿主接线覆盖改为 SQL 侧「每会话每接线点最新有效快照」归约，分母统一为窗口内有效 `session_start` 的会话，不再占用查询行预算；crash-free/ANR-free 在通道关闭时 UNAVAILABLE、未上报时 UNKNOWN_COVERAGE；Trace 详情返回声明同一 traceId 的关联事件；新增 PostgreSQL 集成回归（CI 执行）。
-- **告警（`fix`）**：SQL 计数与 `.p95` 指标只统计 occurrence-bound 事件（未限定版本亦然，V2 批次声明不再触发或稀释规则）；停用规则在同一次更新中关闭未恢复实例（`evidence.resolvedBy=RULE_DISABLED`，不发 RESOLVED 通知），定义可再编辑；告警状态/投递状态入常量。
-- **符号化（`fix`）**：工具启动前的可重试失败（制品解析、租约预算）计入重试预算，持续卡住的任务终止并放行 raw；信号终止的工具（返回码为负）记为可重试 `tool_crashed`；`symbols_missing` 周期重查每小时翻倍、上限 1 小时，上传唤醒按 id 分页。
-- **保留与索引（`perf`，迁移 `20261219_0012`）**：清理谓词改用回填后的 `finalized_at` 走部分索引 `ix_inbox_retention_finalized`；补 `alert_instances(resolved_at, id)`、`audit_logs(created_at, id)` 索引；`InboxEvent.symbolization_job` 改为显式加载，去掉 ingest 热路径每批次一次的额外 SELECT。
-- **CLI/测试一致性（`fix`）**：`publish-config` 与 Web 共用 16 KiB 正文上限；`requeue-dead-letters` 拒绝空白 `--actor`；配额回滚/新分钟回归补显式断言；statement_timeout 由常量推导。
+- **特性收口（`c392821 feat`）**：`core/host_integration` 与 `sdk_health` 的 3 个采集能力布尔注册为固定类别（事件 66→67、类别 29→**35**、数值契约仍 246；并发草稿写成的 33 漏计了 `integration_point`/`integration_state`，性能页实际渲染 35 个类别）。宿主接线覆盖改为 SQL 侧「每会话每接线点最新有效快照」的接线点×状态归约（`ROW_NUMBER()` + 相关 `EXISTS`），分母统一为窗口内有效 `session_start` 的会话（与会话率一致），结果以目录为上界，不再因会话/快照数触发 `query_max_rows` 422；未注册快照只计数。crash-free/ANR-free：通道关闭=UNAVAILABLE、未上报=UNKNOWN_COVERAGE。Trace 详情返回声明同一 `traceId` 的关联事件（≤200）；事件元数据含校验后的 `traceId/spanId`。新增 PostgreSQL 集成回归（CI 执行）。
+- **CLI/测试/常量（`19d45da fix`）**：`publish-config` 与 Web 共用 16 KiB 正文上限；`requeue-dead-letters` 拒绝空白 `--actor`；配额回滚/新分钟回归补显式计数断言；statement_timeout 由常量推导；`"OCCURRENCE_BOUND"` 字面量改枚举。
+- **告警（`c74a4b3 fix`）**：SQL 计数与 `.p95` 指标只统计 occurrence-bound 事件（未限定版本亦然，V2 批次声明不再触发或稀释规则）；停用规则在同一更新中关闭未恢复实例（`evidence.resolvedBy=RULE_DISABLED`，不发 RESOLVED 通知），定义可再编辑；告警状态/投递状态/每轮投递上限入常量，ORM 默认值同源。
+- **符号化（`5dd5e6b fix`）**：工具启动前的可重试失败（制品解析、租约预算）计入重试预算（仅在安排重试时记入 `attempt_count`），持续卡住的任务终止并放行 raw；信号终止的工具（返回码为负）记为可重试 `tool_crashed`，普通非零退出仍终态；`symbols_missing` 周期重查从 60s 起每小时翻倍、上限 1h，上传唤醒按 id 分页扫描。
+- **保留与索引（`c8db060 perf`，迁移 `20261219_0012`）**：一次性回填 0005 之前终态行的 `finalized_at`，清理谓词改用 `finalized_at` 并按 `(finalized_at, id)` 走部分索引 `ix_inbox_retention_finalized`；补 `alert_instances(resolved_at, id)`、`audit_logs(created_at, id)`；`InboxEvent.symbolization_job` 改 `lazy="raise"` + 显式 `selectinload`，去掉 ingest 热路径每批次一次的额外 SELECT 与任务认领的第三条查询。新增迁移往返/`alembic check`/回填回归。
+- **对外环境与审计一致性（`0d2d8e0 fix`）**：staging 与 production 一律关闭 `/docs`、`/openapi.json`（与 `EXTERNAL_ENVIRONMENTS` 一致，Caddy 仍双重拦截）；租户级 CLI 审计（无 `--app-id` 的 requeue）对每个 app 管理员可见，其它 app 的行仍隐藏；删除无生产者的 `SIGNAL_STATE_SKIPPED`（requeue 只保留 delivered，其余重新评估）；移除无代码路径使用的 ORM 关系、`db.Base` 再导出与冗余角色校验；记录 `next_attempt_at`（应用时钟）与租约判定（数据库时钟）的不对称；`sdk_emit_count` 更名为真实的有效位 `sdk_health_valid`；`session_schema_version` 单位改为无量纲 `version`（行为不变）；三类凭据共用一个密钥生成器；头部/标识长度字面量改用命名常量。
+- **卫生（本条目所在提交）**：删除根目录残留的 `.pytest_tmp/`、`.coverage` 并忽略 `.pytest_tmp/`；总览页去掉后端恒返回字段的冗余 `&&`，`App.test.tsx` 夹具补齐 `crashFreeSessions/anrFreeSessions`。
 
-未改并记录：容量准入的全局锁 `SUM` 与保留清理的实际计划仍需真实 PostgreSQL 数据规模评估（ADR 0008）。
+**核实后保留并记录**（`docs/云端待建设清单.md` 2026-12-19 节）：容量准入在全局咨询锁内的 O(n) SUM/计数（改缓存会改变 ADR 0008 的事务精确准入语义）；认领查询的 due backlog 排序；`requeue_matching_missing_jobs` 仍每页 500 条加载帧做 Python 侧匹配；`stack_trace` 兼容拼写保留（无法证明无历史生产者）；`otlp/metrics.py` 的 `UNIT_MAP` 对 ms/s/ns/us/Hz/% 透传原单位；`QualityPage` 的空列表分支不可达但无害。
+
+**本轮完整门禁（本机，最终提交状态）**：Ruff `All checks passed`；mypy **66 source files** 无问题；pytest **657 passed / 2 skipped**（跳过：未配置 `APM_TEST_NDK_BIN`；Windows 不适用 POSIX 信号返回码用例，CI Linux 会执行）；12 版迁移 SQLite `upgrade head`/`check`/`downgrade -1`/`upgrade`/`downgrade base` 往返无漂移；16 份文档校验、secret scan、`git diff --check` 通过；前端 ESLint / TypeScript / Vitest **8 suites 37 tests** / Vite 生产构建通过（CSS 30.83 kB / gzip 6.74 kB，JS 326.92 kB / gzip 102.67 kB）。本机无 Docker / PostgreSQL：镜像构建、compose overlay 与 8 项 PostgreSQL 集成测试（含新增的宿主接线归约）仍由推送后的 CI 验证。
+
+**待办**：推送后核对 CI（含新增 PG 集成回归）再按 runbook 部署；部署前需执行 `check_production_config.py`（staging 现已同样要求）；`87b84b6`/`25f1437`（导出关闭时不再要求 HTTPS OTLP 端点）同样尚无部署与 CI 记录。
 
 ## 2026-12-03 全仓审计修复轮（损坏 / 不一致 / 低效 / 残留四类收敛）
 

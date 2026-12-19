@@ -135,8 +135,8 @@ export function OverviewPage() {
         <MetricTile label="活跃安装" metric={health.newRelease.metrics.activeInstallations} />
         <MetricTile label="安装影响率" metric={health.newRelease.metrics.affectedInstallationRatio} kind="ratio" delta={health.comparison.affectedInstallationRatioDelta} />
         <MetricTile label="SDK 丢弃率" metric={health.newRelease.metrics.sdkDropRate} kind="ratio" />
-        {health.newRelease.metrics.crashFreeSessions && <MetricTile label="Crash-free Sessions" metric={health.newRelease.metrics.crashFreeSessions} kind="ratio" />}
-        {health.newRelease.metrics.anrFreeSessions && <MetricTile label="ANR-free Sessions" metric={health.newRelease.metrics.anrFreeSessions} kind="ratio" />}
+        <MetricTile label="Crash-free Sessions" metric={health.newRelease.metrics.crashFreeSessions} kind="ratio" />
+        <MetricTile label="ANR-free Sessions" metric={health.newRelease.metrics.anrFreeSessions} kind="ratio" />
       </section>
 
       <div className="overview-grid">

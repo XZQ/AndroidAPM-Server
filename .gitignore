@@ -33,3 +33,6 @@ build/
 artifacts/
 tmp/
 .local/
+
+# Stray pytest basetemp from manual --basetemp runs
+.pytest_tmp/
