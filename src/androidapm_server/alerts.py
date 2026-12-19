@@ -16,6 +16,19 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from androidapm_server.config import Settings, get_settings
+from androidapm_server.constants import (
+    ALERT_DELIVERY_DELIVERED,
+    ALERT_DELIVERY_FAILED,
+    ALERT_DELIVERY_PENDING,
+    ALERT_DELIVERY_RETRY,
+    ALERT_DELIVERY_SENDING,
+    ALERT_DELIVERY_SUPPRESSED,
+    ALERT_STATE_FIRING,
+    ALERT_STATE_INSUFFICIENT_DATA,
+    ALERT_STATE_OK,
+    ALERT_TRANSITION_FIRING,
+    ALERT_TRANSITION_RESOLVED,
+)
 from androidapm_server.db.leases import lease_claim_time, lease_write_time
 from androidapm_server.db.models import AlertDelivery, AlertInstance, AlertRule, Tenant
 from androidapm_server.db.session import close_engine, get_session_factory
@@ -36,6 +49,7 @@ ALERT_COUNT_EVENTS = {
     "network.error_count": frozenset({("network", "network_error")}),
 }
 ALERT_RULE_LIMIT = 100
+DELIVERIES_PER_CYCLE = 100
 DELIVERY_LEASE_SECONDS = 30
 DELIVERY_TIMEOUT_SECONDS = 10
 
@@ -209,7 +223,7 @@ async def evaluate_rule(
             to_ms,
             (rule.release_version,) if rule.release_version else None,
             event=(field.module, field.name),
-            occurrence_only=rule.release_version is not None,
+            occurrence_only=True,
         )
         observation = summarize(rows, field)
         samples = observation.sample_count
@@ -218,10 +232,10 @@ async def evaluate_rule(
     rule.last_sample_count = samples
     rule.evaluated_at = now
     if value is None or samples < rule.min_samples:
-        rule.state = "INSUFFICIENT_DATA"
+        rule.state = ALERT_STATE_INSUFFICIENT_DATA
         return
     breached = value > rule.threshold if rule.comparison == "gt" else value < rule.threshold
-    rule.state = "FIRING" if breached else "OK"
+    rule.state = ALERT_STATE_FIRING if breached else ALERT_STATE_OK
     instance: AlertInstance | None = None
     transition = ""
     if breached and rule.active_instance_id is None:
@@ -240,12 +254,12 @@ async def evaluate_rule(
         session.add(instance)
         await session.flush()
         rule.active_instance_id = instance.id
-        transition = "FIRING"
+        transition = ALERT_TRANSITION_FIRING
     elif not breached and rule.active_instance_id is not None:
         instance = await session.get(AlertInstance, rule.active_instance_id)
         if instance is not None:
             instance.resolved_at = now
-            transition = "RESOLVED"
+            transition = ALERT_TRANSITION_RESOLVED
         rule.active_instance_id = None
     if instance is None or not transition or rule.channel is None:
         return
@@ -255,7 +269,7 @@ async def evaluate_rule(
             instance_id=instance.id,
             transition=transition,
             channel=rule.channel,
-            status="SUPPRESSED" if silenced else "PENDING",
+            status=ALERT_DELIVERY_SUPPRESSED if silenced else ALERT_DELIVERY_PENDING,
             next_attempt_at=now,
             payload_json={
                 "instanceId": instance.id,
@@ -354,7 +368,9 @@ async def deliver_once(
     async with factory() as session:
         now = await lease_claim_time(session)
         claimable = (
-            AlertDelivery.status.in_(("PENDING", "RETRY", "SENDING")),
+            AlertDelivery.status.in_(
+                (ALERT_DELIVERY_PENDING, ALERT_DELIVERY_RETRY, ALERT_DELIVERY_SENDING)
+            ),
             AlertDelivery.next_attempt_at <= lease_write_time(session),
             or_(
                 AlertDelivery.lease_expires_at.is_(None),
@@ -366,7 +382,7 @@ async def deliver_once(
             update(AlertDelivery)
             .where(*claimable, AlertDelivery.attempt_count >= settings.notification_max_attempts)
             .values(
-                status="FAILED",
+                status=ALERT_DELIVERY_FAILED,
                 last_error="RETRY_EXHAUSTED",
                 lease_owner=None,
                 lease_expires_at=None,
@@ -397,7 +413,7 @@ async def deliver_once(
             .values(
                 lease_owner=owner,
                 lease_expires_at=now + timedelta(seconds=DELIVERY_LEASE_SECONDS),
-                status="SENDING",
+                status=ALERT_DELIVERY_SENDING,
                 attempt_count=AlertDelivery.attempt_count + 1,
             )
             .returning(AlertDelivery)
@@ -406,7 +422,7 @@ async def deliver_once(
         await session.commit()
     if delivery is None:
         return False
-    status, error = "FAILED", "CHANNEL_UNCONFIGURED"
+    status, error = ALERT_DELIVERY_FAILED, "CHANNEL_UNCONFIGURED"
     try:
         channel = configured_channels(settings).get(delivery.channel)
     except ApiError:
@@ -432,16 +448,16 @@ async def deliver_once(
             ) as response:
                 response_status = response.status_code
             if 200 <= response_status < 300:
-                status, error = "DELIVERED", ""
+                status, error = ALERT_DELIVERY_DELIVERED, ""
             else:
                 error = f"HTTP_{response_status}"
                 retryable = response_status in (408, 429) or response_status >= 500
                 if retryable and delivery.attempt_count < settings.notification_max_attempts:
-                    status = "RETRY"
+                    status = ALERT_DELIVERY_RETRY
         except httpx.HTTPError:
             error = "TRANSPORT_ERROR"
             if delivery.attempt_count < settings.notification_max_attempts:
-                status = "RETRY"
+                status = ALERT_DELIVERY_RETRY
     async with factory() as session:
         finished_at = await lease_claim_time(session)
         await session.execute(
@@ -449,13 +465,13 @@ async def deliver_once(
             .where(
                 AlertDelivery.id == delivery.id,
                 AlertDelivery.lease_owner == owner,
-                AlertDelivery.status == "SENDING",
+                AlertDelivery.status == ALERT_DELIVERY_SENDING,
                 AlertDelivery.lease_expires_at > lease_write_time(session),
             )
             .values(
                 status=status,
                 last_error=error or None,
-                delivered_at=finished_at if status == "DELIVERED" else None,
+                delivered_at=finished_at if status == ALERT_DELIVERY_DELIVERED else None,
                 next_attempt_at=finished_at
                 + timedelta(seconds=min(3600, 2**delivery.attempt_count * 10)),
                 lease_owner=None,
@@ -522,7 +538,7 @@ async def alert_loop() -> None:
                                 tenant_id=tenant,
                                 exc_info=True,
                             )
-                    for _ in range(100):
+                    for _ in range(DELIVERIES_PER_CYCLE):
                         if not await deliver_once(factory, settings, client):
                             break
                 except asyncio.CancelledError:

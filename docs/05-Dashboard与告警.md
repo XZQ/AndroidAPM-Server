@@ -97,6 +97,8 @@
 
 2026-11-29 扩展 API：investigator-only `GET /v1/query/traces` 与 `/v1/query/traces/{trace_id}`（手动 Trace 统计与窗口内 Span 关系）；admin-only `POST /v1/manage/dead-letters/requeue`（固定 scope、CSRF、同事务审计，拒绝已清理原文的记录）。
 
+2026-12-19 告警口径补充：告警指标（SQL 计数与 `.p95`）与性能页使用同一总体——**只统计 occurrence-bound 事件**，未限定版本的规则也不会把 V2 批次声明的旧上传计入样本或事故数。停用规则时，服务端在同一次更新中显式关闭其未恢复实例（`evidence.resolvedBy=RULE_DISABLED`、写入 `resolvedAt`、清空 `activeInstanceId`），不发送 RESOLVED 通知——这是操作者决定而非观测到的恢复；此后规则定义可再次编辑。评估器仍只评估启用规则，空遥测/低样本不会自动恢复实例。
+
 每个查询还必须声明：
 
 - exact `module/name/field` 事件集，raw/aggregated 是否允许；

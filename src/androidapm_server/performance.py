@@ -226,10 +226,11 @@ async def count_window_events(
 ) -> tuple[int, int]:
     """Aggregate ``(samples, incident_count)`` in SQL for alert count metrics.
 
-    The predicates mirror ``load_observations`` plus the occurrence-bound release
-    filter alert evaluation applies, so the result is identical to counting the
-    projected rows. A single-row aggregation keeps high-volume windows evaluable
-    without the row budget; the driver/statement timeout still bounds execution.
+    The predicates mirror ``load_observations``: only occurrence-bound events count,
+    even when a rule selects no release, so batch-declared legacy uploads can neither
+    fire nor silence a rule. A single-row aggregation keeps high-volume windows
+    evaluable without the row budget; the driver/statement timeout still bounds
+    execution.
     """
     module = InboxEvent.payload_json["module"].as_string()
     name = InboxEvent.payload_json["name"].as_string()
@@ -243,12 +244,10 @@ async def count_window_events(
         InboxEvent.environment == principal.environment,
         InboxEvent.occurrence_timestamp_ms >= from_ms,
         InboxEvent.occurrence_timestamp_ms < to_ms,
+        InboxEvent.release_identity_quality == IdentityQuality.OCCURRENCE_BOUND.value,
     )
     if release_version is not None:
-        statement = statement.where(
-            InboxEvent.app_version == release_version,
-            InboxEvent.release_identity_quality == IdentityQuality.OCCURRENCE_BOUND.value,
-        )
+        statement = statement.where(InboxEvent.app_version == release_version)
     row = (await _execute_bounded(session, statement)).one()
     return int(row.samples), int(row.incidents)
 

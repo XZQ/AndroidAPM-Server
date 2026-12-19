@@ -33,7 +33,12 @@ from androidapm_server.auth import generate_ingest_key
 from androidapm_server.auth_budget import HASH_VERIFIER
 from androidapm_server.ci_auth import generate_ci_key
 from androidapm_server.config import Settings, get_settings
-from androidapm_server.constants import CI_SCOPE_ARTIFACT_WRITE, MAX_IDENTIFIER_BYTES
+from androidapm_server.constants import (
+    ALERT_EPISODE_CLOSED_BY_DISABLE,
+    ALERT_STATE_NO_DATA,
+    CI_SCOPE_ARTIFACT_WRITE,
+    MAX_IDENTIFIER_BYTES,
+)
 from androidapm_server.db.maintenance import (
     MAX_DEAD_LETTER_REQUEUE_LIMIT,
     requeue_dead_letters,
@@ -336,9 +341,21 @@ async def edit_rule(
         raise ApiError(409, "active_alert_episode", "Wait for recovery before editing this rule")
     for key, value in changes.items():
         setattr(rule, key, value)
+    if not rule.enabled and rule.active_instance_id is not None:
+        # A disabled rule is never evaluated again. Close its episode explicitly instead of
+        # leaving a firing instance open (and the definition uneditable) forever; this is an
+        # operator decision, not an observed recovery, so no RESOLVED notification is sent.
+        instance = await session.get(AlertInstance, rule.active_instance_id)
+        if instance is not None:
+            instance.resolved_at = datetime.now(UTC)
+            instance.evidence_json = {
+                **instance.evidence_json,
+                "resolvedBy": ALERT_EPISODE_CLOSED_BY_DISABLE,
+            }
+        rule.active_instance_id = None
     if rule.active_instance_id is None:
         rule.state, rule.last_value, rule.last_sample_count, rule.evaluated_at = (
-            "NO_DATA",
+            ALERT_STATE_NO_DATA,
             None,
             0,
             None,

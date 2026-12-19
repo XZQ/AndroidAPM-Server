@@ -22,6 +22,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from androidapm_server.constants import (
+    ALERT_DELIVERY_PENDING,
+    ALERT_STATE_NO_DATA,
     ARTIFACT_STATUS_ACTIVE,
     IDENTITY_QUALITY_ABSENT,
     IDENTITY_QUALITY_AUTHENTICATED,
@@ -483,7 +485,7 @@ class AlertRule(Base):
     channel: Mapped[str | None] = mapped_column(String(64))
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     silence_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    state: Mapped[str] = mapped_column(String(32), nullable=False, default="NO_DATA")
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default=ALERT_STATE_NO_DATA)
     last_value: Mapped[float | None] = mapped_column()
     last_sample_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -525,7 +527,7 @@ class AlertDelivery(Base):
     transition: Mapped[str] = mapped_column(String(16), nullable=False)
     channel: Mapped[str] = mapped_column(String(64), nullable=False)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default=ALERT_DELIVERY_PENDING)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     lease_owner: Mapped[str | None] = mapped_column(String(64))

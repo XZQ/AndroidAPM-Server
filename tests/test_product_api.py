@@ -34,7 +34,7 @@ from androidapm_server.db.models import (
     Tenant,
 )
 from androidapm_server.db.session import get_session
-from androidapm_server.domain import ApmEvent, IngestMetadata, OccurrenceContext
+from androidapm_server.domain import ApmEvent, IdentityQuality, IngestMetadata, OccurrenceContext
 from androidapm_server.identity import InstallationHmacKeyRing
 from androidapm_server.main import create_app
 from androidapm_server.normalization import normalize_event
@@ -783,9 +783,7 @@ async def test_cli_publish_config_enforces_the_web_payload_limit(
         )
     async with factory() as session:
         assert (
-            await session.scalar(
-                select(AuditLog).where(AuditLog.action == "remote_config.publish")
-            )
+            await session.scalar(select(AuditLog).where(AuditLog.action == "remote_config.publish"))
             is None
         )
 
@@ -881,6 +879,98 @@ async def test_silence_keeps_episodes_and_utc_timestamps_without_delivering(prod
     async with AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(204))) as out:
         assert not await deliver_once(factory, settings, out)
     assert len(state["instances"]) == 1
+
+
+async def test_alert_counts_ignore_batch_declared_events_even_without_a_release(
+    product: Any,
+) -> None:
+    """Legacy batch-declared uploads must neither fire nor pad an unscoped alert rule."""
+    client, factory, keys, settings = product
+    await client.post(
+        "/v1/alerts/rules",
+        json={"name": "Scoped population", "metric": "crash.count", "threshold": 0},
+        headers=auth(keys),
+    )
+    legacy = ApmEvent(
+        timestamp=NOW_MS,
+        event_id="legacy-batch-crash",
+        module="crash",
+        name="java_crash",
+        kind="ALERT",
+        severity="ERROR",
+        priority="CRITICAL",
+        process_name="app",
+        thread_name="main",
+        fields={"stackTrace": "at legacy.Upload.run(Upload.kt:1)"},
+    )
+    async with factory() as session:
+        await insert_batch(
+            session,
+            IngestMetadata(
+                request_id="legacy",
+                tenant_id="a",
+                app_id="app",
+                environment="local",
+                schema_version="2",
+                sdk_version="test",
+                app_version="2.0.0",
+                protocol="protobuf_envelope_v2",
+                release_identity_quality=IdentityQuality.BATCH_DECLARED,
+                installation_identity_quality=IdentityQuality.BATCH_DECLARED,
+                installation_id="legacy-installation",
+            ),
+            [legacy],
+            InstallationHmacKeyRing.parse(HMAC, "v1"),
+        )
+        await session.commit()
+    async with factory() as session:
+        await evaluate_scope(session, settings, PRINCIPAL, NOW + timedelta(seconds=1))
+        await session.commit()
+    state = (await client.get("/v1/alerts", headers=auth(keys))).json()
+    assert state["rules"][0]["state"] == "INSUFFICIENT_DATA" and state["instances"] == []
+    await emit(factory, module="crash", name="java_crash")
+    async with factory() as session:
+        await evaluate_scope(session, settings, PRINCIPAL, NOW + timedelta(seconds=1))
+        await session.commit()
+    state = (await client.get("/v1/alerts", headers=auth(keys))).json()
+    assert state["rules"][0]["state"] == "FIRING"
+    assert state["rules"][0]["lastSampleCount"] == 1
+
+
+async def test_disabling_a_firing_rule_closes_its_episode_without_a_notification(
+    product: Any,
+) -> None:
+    """A disabled rule is never evaluated again, so its open episode must not linger."""
+    client, factory, keys, settings = product
+    definition = {"name": "Retired", "metric": "crash.count", "threshold": 0, "channel": "test"}
+    rule = (await client.post("/v1/alerts/rules", json=definition, headers=auth(keys))).json()
+    await emit(factory, module="crash", name="java_crash")
+    async with factory() as session:
+        await evaluate_scope(session, settings, PRINCIPAL, NOW + timedelta(seconds=1))
+        await session.commit()
+    firing = (await client.get("/v1/alerts", headers=auth(keys))).json()
+    assert len(firing["deliveries"]) == 1 and firing["deliveries"][0]["transition"] == "FIRING"
+    instance_id = firing["instances"][0]["id"]
+
+    disabled = await client.put(
+        f"/v1/alerts/rules/{rule['id']}",
+        json={**definition, "enabled": False},
+        headers=auth(keys),
+    )
+    assert disabled.status_code == 200 and disabled.json()["activeInstanceId"] is None
+    async with factory() as session:
+        instance = await session.get(AlertInstance, instance_id)
+        assert instance is not None and instance.resolved_at is not None
+        assert instance.evidence_json["resolvedBy"] == "RULE_DISABLED"
+    retired = (await client.get("/v1/alerts", headers=auth(keys))).json()
+    assert len(retired["deliveries"]) == 1
+    # With no open episode the definition is editable again without re-enabling the rule.
+    edited = await client.put(
+        f"/v1/alerts/rules/{rule['id']}",
+        json={**definition, "enabled": False, "threshold": 5},
+        headers=auth(keys),
+    )
+    assert edited.status_code == 200 and edited.json()["threshold"] == 5
 
 
 @pytest.mark.parametrize("stolen", [False, True], ids=["expired-lease", "new-owner"])
