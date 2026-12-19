@@ -861,7 +861,13 @@ async def list_audit(
                 select(AuditLog)
                 .where(
                     AuditLog.tenant_id == principal.tenant_id,
-                    AuditLog.details_json["app_id"].as_string() == principal.app_id,
+                    or_(
+                        AuditLog.details_json["app_id"].as_string() == principal.app_id,
+                        # Tenant-wide operator actions (for example a CLI dead-letter requeue
+                        # without --app-id) carry no app; every scoped admin of the tenant
+                        # must still see them instead of a silently incomplete trail.
+                        AuditLog.details_json["app_id"].as_string().is_(None),
+                    ),
                     or_(
                         AuditLog.details_json["environment"].as_string() == principal.environment,
                         # App-scoped credential actions (CI keys) carry no environment;

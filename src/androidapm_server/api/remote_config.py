@@ -16,6 +16,7 @@ from androidapm_server.constants import (
     HEADER_APP_ID,
     HEADER_ENVIRONMENT,
     HEADER_INSTALLATION_ID,
+    MAX_IDENTIFIER_BYTES,
 )
 from androidapm_server.db.models import RemoteConfigVersion, Tenant
 from androidapm_server.db.session import get_session
@@ -31,9 +32,9 @@ async def get_remote_config(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
     """Return the latest active, unexpired signed revision for a stable rollout bucket."""
-    app_id = _required_header(request, HEADER_APP_ID, 256)
+    app_id = _required_header(request, HEADER_APP_ID, MAX_IDENTIFIER_BYTES)
     environment = _required_header(request, HEADER_ENVIRONMENT, 128)
-    installation_id = _required_header(request, HEADER_INSTALLATION_ID, 256)
+    installation_id = _required_header(request, HEADER_INSTALLATION_ID, MAX_IDENTIFIER_BYTES)
     principal = await authenticate_ingest_key(
         session,
         request.headers.get("authorization"),

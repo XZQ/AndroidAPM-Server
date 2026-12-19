@@ -106,7 +106,7 @@ FIELD_REGISTRY += (
         "session_start",
         "session_schema_version",
         "integer",
-        "events",
+        "version",
         "low",
         False,
         True,
@@ -230,6 +230,7 @@ def normalize_event(
                     "objects",
                     "depth",
                     "cores",
+                    "version",
                 }
                 and converted < 0
             ):

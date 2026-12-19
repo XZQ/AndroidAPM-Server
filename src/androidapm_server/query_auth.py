@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -10,16 +9,13 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from androidapm_server.auth import PASSWORD_HASHER, parse_prefixed_bearer
+from androidapm_server.auth import PASSWORD_HASHER, generate_scoped_key, parse_prefixed_bearer
 from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, verify_dummy_secret
 from androidapm_server.constants import QUERY_ROLE_ADMIN, QUERY_ROLE_INVESTIGATOR, QUERY_ROLES
 from androidapm_server.db.models import QueryKey, Tenant
 from androidapm_server.errors import ApiError
 
 QUERY_KEY_PREFIX = "apmq1"
-QUERY_KEY_SEPARATOR = "_"
-QUERY_KEY_ID_BYTES = 9
-QUERY_KEY_SECRET_BYTES = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,10 +32,7 @@ class QueryPrincipal:
 
 def generate_query_key() -> tuple[str, str, str]:
     """Return a one-time Query key and the Argon2id hash retained by the server."""
-    key_id = secrets.token_hex(QUERY_KEY_ID_BYTES)
-    secret = secrets.token_urlsafe(QUERY_KEY_SECRET_BYTES).rstrip("=")
-    plaintext = QUERY_KEY_SEPARATOR.join((QUERY_KEY_PREFIX, key_id, secret))
-    return key_id, plaintext, PASSWORD_HASHER.hash(secret)
+    return generate_scoped_key(QUERY_KEY_PREFIX)
 
 
 async def authenticate_query_key(

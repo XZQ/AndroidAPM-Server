@@ -38,7 +38,7 @@ def fact(**changes: object) -> QueryFact:
         module="core",
         name="sdk_health",
         scene=None,
-        sdk_emit_count=20,
+        sdk_health_valid=True,
         sdk_drop_count=0,
         sdk_drop_rate=0.0,
         java_crash_capture_available=True,
@@ -292,8 +292,8 @@ def test_entirely_unavailable_scene_uses_its_actual_evidence_state(
     [
         {"sdk_drop_rate": None},
         {"sdk_drop_count": None},
-        {"sdk_emit_count": None},
-        {"sdk_emit_count": 0},
+        {"sdk_health_valid": None},
+        {"sdk_health_valid": False},
         {"sdk_drop_rate": float("nan")},
         {"sdk_drop_rate": -1},
     ],
@@ -436,7 +436,7 @@ def test_native_and_tombstone_counts_stay_present_when_min_installations_gate_fa
     facts = [
         fact(id=1, module="crash", name="native_crash", incident_fingerprint="nat-1"),
         fact(id=2, module="crash", name="tombstone_crash", incident_fingerprint="tomb-1"),
-        fact(id=3, module="core", name="sdk_health", sdk_emit_count=10, sdk_drop_count=0),
+        fact(id=3, module="core", name="sdk_health", sdk_health_valid=True, sdk_drop_count=0),
     ]
     result = build_release_health(
         "r",

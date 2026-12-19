@@ -39,13 +39,18 @@ class Principal:
     events_per_minute: int
 
 
-def generate_ingest_key() -> tuple[str, str, str]:
-    """Return ``(key_id, plaintext_key, hash)``; plaintext must be shown once."""
+def generate_scoped_key(prefix: str) -> tuple[str, str, str]:
+    """Return ``(key_id, plaintext_key, hash)`` for one credential audience; show plaintext once."""
     # Hex keeps the lookup id free of the token separator; the secret may contain underscores.
     key_id = secrets.token_hex(KEY_ID_BYTES)
     secret = secrets.token_urlsafe(KEY_SECRET_BYTES).rstrip("=")
-    plaintext = KEY_SEPARATOR.join((KEY_PREFIX, key_id, secret))
+    plaintext = KEY_SEPARATOR.join((prefix, key_id, secret))
     return key_id, plaintext, PASSWORD_HASHER.hash(secret)
+
+
+def generate_ingest_key() -> tuple[str, str, str]:
+    """Return ``(key_id, plaintext_key, hash)``; plaintext must be shown once."""
+    return generate_scoped_key(KEY_PREFIX)
 
 
 def parse_prefixed_bearer(authorization: str | None, prefix: str) -> tuple[str, str] | None:

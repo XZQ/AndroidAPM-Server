@@ -296,7 +296,8 @@ async def test_retention_preserves_weighted_scene_coverage_and_field_availabilit
             for name in ("emitCount", "dropCount", "dropRate", "queueSize"):
                 assert field_states(rows["health"])[name] == "AVAILABLE"
             sdk = next(fact for fact in facts if fact.name == "sdk_health")
-            assert sdk.sdk_emit_count == 1 and sdk.sdk_drop_count == 0 and sdk.sdk_drop_rate == 0.0
+            assert sdk.sdk_health_valid is True
+            assert sdk.sdk_drop_count == 0 and sdk.sdk_drop_rate == 0.0
             assert rows["health"].normalized_json["registered_fields"]["queueSize"] == 0
         assert await maintain_once(factory, Settings(_env_file=None), now) == (0, 0)
     finally:

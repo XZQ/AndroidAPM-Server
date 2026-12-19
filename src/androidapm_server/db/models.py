@@ -57,11 +57,9 @@ class Tenant(Base):
     config_rollout_salt: Mapped[str] = mapped_column(
         String(64), nullable=False, default=lambda: secrets.token_hex(32)
     )
-
-    ingest_keys: Mapped[list[IngestKey]] = relationship(back_populates="tenant")
-    ci_keys: Mapped[list[CiKey]] = relationship(back_populates="tenant")
-    symbol_artifacts: Mapped[list[SymbolArtifact]] = relationship(back_populates="tenant")
-    query_keys: Mapped[list[QueryKey]] = relationship(back_populates="tenant")
+    # Tenant/key/artifact relationships are intentionally not mapped: every query joins
+    # explicitly and cascades are enforced by the database, so a mapped collection would
+    # only invite accidental lazy loads. The inbox<->symbolization_job pair stays mapped.
 
 
 class IngestKey(Base):
@@ -84,8 +82,6 @@ class IngestKey(Base):
     requests_per_minute: Mapped[int] = mapped_column(Integer, nullable=False, default=600)
     events_per_minute: Mapped[int] = mapped_column(Integer, nullable=False, default=30_000)
 
-    tenant: Mapped[Tenant] = relationship(back_populates="ingest_keys")
-
 
 class CiKey(Base):
     """Hashed non-runtime credential used by trusted build pipelines."""
@@ -104,8 +100,6 @@ class CiKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     description: Mapped[str | None] = mapped_column(String(512))
-
-    tenant: Mapped[Tenant] = relationship(back_populates="ci_keys")
 
 
 class QueryKey(Base):
@@ -126,8 +120,6 @@ class QueryKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     description: Mapped[str | None] = mapped_column(String(512))
-
-    tenant: Mapped[Tenant] = relationship(back_populates="query_keys")
 
 
 class InboxEvent(Base):
@@ -336,9 +328,6 @@ class SymbolArtifact(Base):
     uploaded_by: Mapped[str] = mapped_column(String(64), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
-    tenant: Mapped[Tenant] = relationship(back_populates="symbol_artifacts")
-    jobs: Mapped[list[SymbolizationJob]] = relationship(back_populates="artifact")
-
 
 class SymbolizationJob(Base):
     """Durable owner-leased symbolization state for one crash inbox event."""
@@ -381,7 +370,6 @@ class SymbolizationJob(Base):
     )
 
     inbox_event: Mapped[InboxEvent] = relationship(back_populates="symbolization_job")
-    artifact: Mapped[SymbolArtifact | None] = relationship(back_populates="jobs")
 
 
 class IngestRateWindow(Base):

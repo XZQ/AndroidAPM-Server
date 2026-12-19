@@ -1545,8 +1545,7 @@ def _session_metrics(
 def _valid_sdk_health(fact: QueryFact) -> bool:
     """Require reported, valid fields and a non-empty emission sample for a real zero."""
     return (
-        fact.sdk_emit_count is not None
-        and fact.sdk_emit_count > 0
+        fact.sdk_health_valid is True
         and fact.sdk_drop_count is not None
         and fact.sdk_drop_count >= 0
         and fact.sdk_drop_rate is not None

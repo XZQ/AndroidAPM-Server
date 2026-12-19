@@ -28,6 +28,7 @@ from androidapm_server.constants import (
     ALERT_STATE_OK,
     ALERT_TRANSITION_FIRING,
     ALERT_TRANSITION_RESOLVED,
+    MAX_IDENTIFIER_BYTES,
 )
 from androidapm_server.db.leases import lease_claim_time, lease_write_time
 from androidapm_server.db.models import AlertDelivery, AlertInstance, AlertRule, Tenant
@@ -122,13 +123,13 @@ class AlertRuleInput(QueryModel):
     @field_validator("release_version")
     @classmethod
     def clean_release_version(cls, value: str | None) -> str | None:
-        """Enforce the same trimmed printable 256-byte bound as query identifiers."""
+        """Enforce the same trimmed printable identifier bound as query filters."""
         if value is None:
             return None
         if (
             not value
             or value != value.strip()
-            or len(value.encode("utf-8")) > 256
+            or len(value.encode("utf-8")) > MAX_IDENTIFIER_BYTES
             or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
         ):
             raise ValueError("releaseVersion must contain 1-256 trimmed printable UTF-8 bytes")

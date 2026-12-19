@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from androidapm_server.api.middleware import no_store
 from androidapm_server.config import Settings, get_settings
 from androidapm_server.constants import (
+    MAX_EVENT_ID_BYTES,
     MAX_IDENTIFIER_BYTES,
     MAX_RELEASE_VERSIONS,
     QUERY_RAW_PURPOSES,
@@ -277,8 +278,8 @@ async def get_events(
     _validate_window(from_ms, to_ms, settings)
     _validate_limit(limit, settings)
     release_version = _optional_identifier(release_version, "releaseVersion", MAX_IDENTIFIER_BYTES)
-    module = _optional_identifier(module, "module", 256)
-    name = _optional_identifier(name, "name", 256)
+    module = _optional_identifier(module, "module", MAX_IDENTIFIER_BYTES)
+    name = _optional_identifier(name, "name", MAX_IDENTIFIER_BYTES)
     fingerprint = _optional_fingerprint(fingerprint)
     if fingerprint is not None:
         fingerprint = await resolve_issue_fingerprint(
@@ -353,7 +354,7 @@ async def get_raw_event(
     _reject_scope_parameters(request)
     principal = await authenticate_query_request(session, request, settings, unsafe=True)
     require_investigator(principal)
-    event_id = _validate_identifier(event_id, "eventId", 128)
+    event_id = _validate_identifier(event_id, "eventId", MAX_EVENT_ID_BYTES)
     if access.purpose_code not in QUERY_RAW_PURPOSES:
         raise ApiError(400, "invalid_purpose_code", "The raw-access purpose code is invalid")
     event = await get_scoped_event(session, principal, event_id)
@@ -403,7 +404,7 @@ async def get_event_metadata(
     _reject_scope_parameters(request)
     principal = await authenticate_query_request(session, request, settings)
     require_investigator(principal)
-    event_id = _validate_identifier(event_id, "eventId", 128)
+    event_id = _validate_identifier(event_id, "eventId", MAX_EVENT_ID_BYTES)
     event = await get_scoped_event(session, principal, event_id)
     session.add(
         _audit(

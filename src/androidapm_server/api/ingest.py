@@ -70,7 +70,7 @@ async def ingest_events(
             headers={"Retry-After": str(DEFAULT_RETRY_AFTER_SECONDS)},
         )
 
-    app_id = _required_header(request, HEADER_APP_ID, 256)
+    app_id = _required_header(request, HEADER_APP_ID, MAX_IDENTIFIER_BYTES)
     environment = _required_header(request, HEADER_ENVIRONMENT, 128)
     schema_version = _required_header(request, HEADER_SCHEMA_VERSION, 32)
     sdk_version = _required_header(request, HEADER_SDK_VERSION, 64)
@@ -189,7 +189,7 @@ async def ingest_events(
         release_quality = (
             IdentityQuality.REQUEST_DECLARED if app_version is not None else IdentityQuality.ABSENT
         )
-        installation_id = _optional_header(request, HEADER_INSTALLATION_ID, 256)
+        installation_id = _optional_header(request, HEADER_INSTALLATION_ID, MAX_IDENTIFIER_BYTES)
         installation_quality = (
             IdentityQuality.REQUEST_DECLARED
             if installation_id is not None

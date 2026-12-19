@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from androidapm_server.auth import KEY_ID_BYTES
 from androidapm_server.config import Settings
 from androidapm_server.errors import ApiError
 from androidapm_server.query_auth import (
@@ -168,7 +169,7 @@ def _parse_claims(value: Any) -> WebSessionClaims:
         isinstance(version, bool)
         or version != WEB_SESSION_VERSION
         or not isinstance(key_id, str)
-        or len(key_id) != 18
+        or len(key_id) != 2 * KEY_ID_BYTES
         or any(character not in "0123456789abcdef" for character in key_id)
         or not isinstance(issued_at, int)
         or isinstance(issued_at, bool)

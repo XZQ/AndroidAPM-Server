@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
+import pytest
 import yaml
 
+from androidapm_server import main
 from androidapm_server.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,12 +84,10 @@ def test_web_assets_are_built_once_and_production_tls_proxy_is_explicit() -> Non
     assert "COPY web/public ./public" in dockerfile
     assert 'href="/favicon.svg"' in web_index
     assert favicon.startswith("<svg ")
-    assert compose["services"]["gateway"]["ports"] == [
-        "${APM_GATEWAY_BIND:-127.0.0.1}:8080:8080"
-    ]
-    assert production["services"]["gateway"]["environment"][
-        "APM_WEB_SESSION_COOKIE_SECURE"
-    ] == "true"
+    assert compose["services"]["gateway"]["ports"] == ["${APM_GATEWAY_BIND:-127.0.0.1}:8080:8080"]
+    assert (
+        production["services"]["gateway"]["environment"]["APM_WEB_SESSION_COOKIE_SECURE"] == "true"
+    )
     assert production["services"]["caddy"]["ports"] == ["80:80", "443:443", "443:443/udp"]
     assert "reverse_proxy gateway:8080" in caddyfile
     assert "Strict-Transport-Security" in caddyfile
@@ -130,3 +131,24 @@ def test_github_workflows_pin_actions_to_commit_shas() -> None:
             ref = match.group(1)
             assert sha_pattern.match(ref), f"{workflow.name} has unpinned action: {ref}"
     assert found >= 4
+
+
+@pytest.mark.parametrize("label", ["production", "staging", "Staging"])
+def test_external_environments_hide_the_interactive_schema(monkeypatch, label) -> None:
+    """Every externally reachable label keeps /docs and /openapi.json off the app itself."""
+    key = base64.b64encode(b"x" * 32).decode()
+    settings = Settings(
+        _env_file=None,
+        environment=label,
+        web_session_cookie_secure=True,
+        web_session_hmac_key_b64=key,
+    )
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    app = main.create_app()
+    assert app.docs_url is None and app.openapi_url is None
+
+
+def test_local_environment_keeps_the_interactive_schema(monkeypatch) -> None:
+    monkeypatch.setattr(main, "get_settings", lambda: Settings(_env_file=None, environment="local"))
+    app = main.create_app()
+    assert app.docs_url == "/docs" and app.openapi_url == "/openapi.json"

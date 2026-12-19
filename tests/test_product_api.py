@@ -760,6 +760,44 @@ async def test_cli_audits_are_visible_in_scoped_management_trail(
     assert "remote_config.publish" in actions
 
 
+async def test_tenant_wide_cli_audits_stay_visible_to_every_scoped_admin(product: Any) -> None:
+    """A CLI requeue without --app-id must not vanish from each app admin's audit trail."""
+    client, factory, keys, _ = product
+    async with factory() as session:
+        session.add_all(
+            [
+                AuditLog(
+                    tenant_id="a",
+                    actor="admin-cli:ops",
+                    action="inbox.dead_letter.requeue",
+                    object_type="inbox_batch",
+                    result="success",
+                    details_json={"app_id": None, "environment": "local", "requeued_count": 3},
+                ),
+                AuditLog(
+                    tenant_id="a",
+                    actor="admin-cli:ops",
+                    action="inbox.dead_letter.requeue",
+                    object_type="inbox_batch",
+                    result="success",
+                    details_json={"app_id": None, "environment": None, "requeued_count": 1},
+                ),
+                AuditLog(
+                    tenant_id="a",
+                    actor="someone",
+                    action="credential.create",
+                    object_type="query_key",
+                    result="success",
+                    details_json={"app_id": "other-app", "environment": "local"},
+                ),
+            ]
+        )
+        await session.commit()
+    items = (await client.get("/v1/manage/audit", headers=auth(keys))).json()["items"]
+    assert [item["actor"] for item in items].count("admin-cli:ops") == 2
+    assert all(item["actor"] != "someone" for item in items)
+
+
 async def test_cli_publish_config_enforces_the_web_payload_limit(
     product: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -85,7 +85,7 @@ async def _upload(
     artifact_type: str,
 ) -> ArtifactAck:
     """Authenticate before body reads, stage bytes, validate, promote, and register."""
-    app_id = _required_header(request, HEADER_APP_ID, 256)
+    app_id = _required_header(request, HEADER_APP_ID, MAX_IDENTIFIER_BYTES)
     version_code = _required_header(request, HEADER_VERSION_CODE, 64)
     app_build = _required_header(request, HEADER_APP_BUILD, MAX_IDENTIFIER_BYTES)
     variant = _required_header(request, HEADER_VARIANT, MAX_IDENTIFIER_BYTES)

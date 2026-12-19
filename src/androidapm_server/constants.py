@@ -67,7 +67,6 @@ INBOX_STATUS_AWAITING_SYMBOLS = "awaiting_symbols"
 SIGNAL_STATE_PENDING = "pending"
 SIGNAL_STATE_DELIVERED = "delivered"
 SIGNAL_STATE_FAILED = "failed"
-SIGNAL_STATE_SKIPPED = "skipped"
 SIGNAL_STATE_NOT_APPLICABLE = "not_applicable"
 
 CI_SCOPE_ARTIFACT_WRITE = "artifact:write"

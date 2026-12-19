@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -10,15 +9,12 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from androidapm_server.auth import PASSWORD_HASHER, parse_prefixed_bearer
+from androidapm_server.auth import PASSWORD_HASHER, generate_scoped_key, parse_prefixed_bearer
 from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, verify_dummy_secret
 from androidapm_server.db.models import CiKey, Tenant
 from androidapm_server.errors import ApiError
 
 CI_KEY_PREFIX = "apmci1"
-CI_KEY_SEPARATOR = "_"
-CI_KEY_ID_BYTES = 9
-CI_KEY_SECRET_BYTES = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,10 +29,7 @@ class CiPrincipal:
 
 def generate_ci_key() -> tuple[str, str, str]:
     """Return a one-time CI key and the Argon2id hash retained by the server."""
-    key_id = secrets.token_hex(CI_KEY_ID_BYTES)
-    secret = secrets.token_urlsafe(CI_KEY_SECRET_BYTES).rstrip("=")
-    plaintext = CI_KEY_SEPARATOR.join((CI_KEY_PREFIX, key_id, secret))
-    return key_id, plaintext, PASSWORD_HASHER.hash(secret)
+    return generate_scoped_key(CI_KEY_PREFIX)
 
 
 async def authenticate_ci_key(

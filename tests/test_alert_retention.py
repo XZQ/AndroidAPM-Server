@@ -246,7 +246,7 @@ async def test_requeue_dead_letters_preserves_delivered_signals_skips_pruned_and
             [
                 _row(
                     "ev-requeue",
-                    signals={"logs": "delivered", "metrics": "failed", "traces": "skipped"},
+                    signals={"logs": "delivered", "metrics": "failed", "traces": "not_applicable"},
                 ),
                 _row("ev-pruned", raw_pruned_at=now - timedelta(minutes=10)),
                 _row("ev-other-tenant", tenant_id="tenant-b"),
@@ -286,10 +286,11 @@ async def test_requeue_dead_letters_preserves_delivered_signals_skips_pruned_and
     assert requeued.lease_owner is None
     assert requeued.finalized_at is None
     assert requeued.last_error_code is None
+    # Delivered signals are preserved; failed and empty projections are re-evaluated.
     assert requeued.export_signal_states_json == {
         "logs": "delivered",
         "metrics": "pending",
-        "traces": "skipped",
+        "traces": "pending",
     }
     assert pruned is not None and pruned.status == "dead_letter"
     assert other is not None and other.status == "dead_letter"

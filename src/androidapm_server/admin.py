@@ -195,8 +195,7 @@ async def create_query_key(arguments: argparse.Namespace) -> str:
     """Create a fixed-scope viewer or investigator key and show it only once."""
     if arguments.expires_days is not None and arguments.expires_days <= 0:
         raise ValueError("--expires-days must be positive")
-    if arguments.role not in QUERY_ROLES:
-        raise ValueError("--role must be viewer, investigator, or admin")
+    # argparse already restricts --role to QUERY_ROLES.
     key_id, plaintext, key_hash = generate_query_key()
     expires_at = (
         datetime.now(UTC) + timedelta(days=arguments.expires_days)

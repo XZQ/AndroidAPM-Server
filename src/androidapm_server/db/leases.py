@@ -32,7 +32,12 @@ def lease_write_time(
 
 
 async def lease_claim_time(session: AsyncSession, now: datetime | None = None) -> datetime:
-    """Use the production database clock so worker host clock skew cannot widen a lease."""
+    """Use the production database clock so worker host clock skew cannot widen a lease.
+
+    ``next_attempt_at`` values are written with the application clock, so skew between
+    the two clocks only makes a row due earlier or later; ownership and expiry are always
+    judged on the database clock.
+    """
     value = lease_write_time(session, now)
     if isinstance(value, datetime):
         return value

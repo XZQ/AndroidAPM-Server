@@ -21,6 +21,7 @@ from androidapm_server.api.web import router as web_router
 from androidapm_server.api.web import ui_router as web_ui_router
 from androidapm_server.auth_budget import HASH_VERIFIER
 from androidapm_server.config import get_settings
+from androidapm_server.constants import EXTERNAL_ENVIRONMENTS
 from androidapm_server.db.session import close_engine
 from androidapm_server.errors import ApiError, api_error_handler, unhandled_error_handler
 from androidapm_server.logging import configure_logging
@@ -42,12 +43,14 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     """Create a dependency-injectable Gateway application."""
-    is_production = get_settings().environment.lower() == "production"
+    # The same labels that require production-grade Web session security also keep the
+    # interactive schema off an untrusted network; the proxy blocks them as well.
+    is_external = get_settings().environment.lower() in EXTERNAL_ENVIRONMENTS
     app = FastAPI(
         title="AndroidAPM Gateway",
         version="0.1.0",
-        docs_url=None if is_production else "/docs",
-        openapi_url=None if is_production else "/openapi.json",
+        docs_url=None if is_external else "/docs",
+        openapi_url=None if is_external else "/openapi.json",
         redoc_url=None,
         lifespan=lifespan,
     )

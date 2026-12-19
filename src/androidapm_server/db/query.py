@@ -65,7 +65,7 @@ class QueryFact:
     scene: str | None
     sdk_drop_count: int | None
     sdk_drop_rate: float | None
-    sdk_emit_count: int | None = None
+    sdk_health_valid: bool | None = None
     installation_hmac_key_version: str | None = None
     weight: int = 1
     last_occurrence_timestamp_ms: int | None = None
@@ -291,7 +291,7 @@ async def load_window_facts(
         InboxEvent.installation_hmac_key_version.label("installation_hmac_key_version"),
         InboxEvent.payload_json["module"].as_string().label("module"),
         InboxEvent.payload_json["name"].as_string().label("name"),
-        valid_health.label("sdk_emit_count"),
+        valid_health.label("sdk_health_valid"),
         late.label("late"),
     ]
     static_selects: list[Any] = []
@@ -679,7 +679,7 @@ def _fact_from_mapping(row: RowMapping) -> QueryFact:
         scene_state=cast(str | None, row["scene_state"]),
         sdk_drop_count=_optional_int(row["sdk_drop_count"]),
         sdk_drop_rate=_optional_float(row["sdk_drop_rate"]),
-        sdk_emit_count=_optional_int(row["sdk_emit_count"]),
+        sdk_health_valid=_validity_flag(row["sdk_health_valid"]),
         java_crash_capture_available=_optional_bool(row["java_crash_capture_available"]),
         native_crash_capture_available=_optional_bool(row["native_crash_capture_available"]),
         anr_capture_available=_optional_bool(row["anr_capture_available"]),
@@ -696,6 +696,13 @@ def _normalized_json_bool(value: Any, dialect: str) -> Any:
     # SQLite json_extract yields 0/1 for JSON booleans instead of their text spelling.
     number = sql_cast(value.as_string(), Integer)
     return case((number == 1, True), (number == 0, False), else_=None)
+
+
+def _validity_flag(value: object) -> bool | None:
+    """Read a 1/NULL SQL validity flag; NULL stays unknown rather than False."""
+    if isinstance(value, int) and not isinstance(value, bool) and value == 1:
+        return True
+    return None
 
 
 def _optional_bool(value: object) -> bool | None:

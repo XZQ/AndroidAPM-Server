@@ -23,7 +23,6 @@ from androidapm_server.constants import (
     INBOX_STATUS_PROCESSING,
     SIGNAL_STATE_DELIVERED,
     SIGNAL_STATE_PENDING,
-    SIGNAL_STATE_SKIPPED,
     SYMBOL_STATUS_PENDING,
     SYMBOL_STATUS_PROCESSING,
     SYMBOL_STATUS_SYMBOLS_MISSING,
@@ -371,10 +370,11 @@ async def requeue_dead_letters(
         row.last_error_message = None
         row.finalized_at = None
         if row.export_signal_states_json:
-            # Preserve signals already delivered or intentionally skipped to avoid duplicates.
+            # Preserve delivered signals to avoid duplicate exports; everything else is
+            # re-evaluated (empty projections become not_applicable again).
             row.export_signal_states_json = {
-                signal: state
-                if state in {SIGNAL_STATE_DELIVERED, SIGNAL_STATE_SKIPPED}
+                signal: SIGNAL_STATE_DELIVERED
+                if state == SIGNAL_STATE_DELIVERED
                 else SIGNAL_STATE_PENDING
                 for signal, state in row.export_signal_states_json.items()
             }
