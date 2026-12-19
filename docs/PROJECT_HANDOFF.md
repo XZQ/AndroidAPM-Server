@@ -4,7 +4,7 @@
 
 ## 2026-12-19 全仓审计第二轮 + 宿主接线特性收口（本地已验证，未推送、未部署）
 
-审计起点 `25f1437`；工作区含另一会话未提交的宿主接线/采集能力/Trace 关联事件特性，本轮按「逐个修复、验证、提交」分组落地为 7 个提交，迁移 head 前进至 `20261219_0012`（十二版）。**首尔线上仍为 `94abea0`，以下全部未部署。**
+审计起点 `25f1437`；工作区含另一会话未提交的宿主接线/采集能力/Trace 关联事件特性，本轮按「逐个修复、验证、提交」分组落地为 7 个提交，迁移 head 前进至 `20261219_0012`（十二版）。**首尔线上已于 2026-12-19 升级至 `b148f02`**（迁移 `20261219_0012`），发布记录见本条「云端发布记录」与 `docs/13` 第 0 节。
 
 **远端 CI 核验（2026-12-19）**：推送 `485015b` 后 GitHub Actions **CI run #49**（run 50445706384）整体 **success**（约 3.5 分钟），覆盖本机无法执行的部分：PostgreSQL 迁移往返（含 `20261219_0012` 回填）、8 项 PostgreSQL 集成测试（含新增的宿主接线 SQL 归约回归）、POSIX 信号终止工具分类用例、compose 基础/生产 overlay `config` 与镜像构建。本机无 `gh`，状态经 Actions 公共页面核对；仓库 HEAD、远端分支与 `git ls-remote` 均为 `485015b`。补记此前未核验的两条：`25f1437` 的 CI #48 **success**（3m24s），`87b84b6` 的 CI #47 因 22 秒后的新推送被并发组 **cancelled**（其改动已包含在 #48 中）。
 
@@ -20,7 +20,9 @@
 
 **本轮完整门禁（本机，最终提交状态）**：Ruff `All checks passed`；mypy **66 source files** 无问题；pytest **657 passed / 2 skipped**（跳过：未配置 `APM_TEST_NDK_BIN`；Windows 不适用 POSIX 信号返回码用例，CI Linux 会执行）；12 版迁移 SQLite `upgrade head`/`check`/`downgrade -1`/`upgrade`/`downgrade base` 往返无漂移；16 份文档校验、secret scan、`git diff --check` 通过；前端 ESLint / TypeScript / Vitest **8 suites 37 tests** / Vite 生产构建通过（CSS 30.83 kB / gzip 6.74 kB，JS 326.92 kB / gzip 102.67 kB）。本机无 Docker / PostgreSQL：镜像构建、compose overlay 与 8 项 PostgreSQL 集成测试（含新增的宿主接线归约）仍由推送后的 CI 验证。
 
-**待办**：按 runbook 部署（含 `87b84b6`/`25f1437` 的部署前门禁放宽与迁移 `20261219_0012`）；部署前需执行 `check_production_config.py`（staging 现已同样要求，导出关闭时不再要求 HTTPS OTLP 端点）。
+**云端发布记录（2026-12-19 11:06 UTC，按 `.local/AndroidAPM-Server-首尔部署交接.md` 流程）**：只读回收 → 克隆 `b148f02` → 部署前门禁（公网容器配置通过；compose 有效配置仅 `APM_WEB_SESSION_COOKIE_SECURE` 不达标）→ 在**新版本目录**的 `compose.seoul.yaml` 把该项改为 `"true"` 后门禁通过 → 构建镜像（OCI revision `b148f02`）→ 临时容器隔离冒烟（18081：live/ready/首页与资源 200、`/docs` 与 `/openapi.json` 404、`/v1/alerts` 401）→ 回滚点（`androidapm-server:rollback-before-b148f02`、旧公网容器改名保留、新前端卷）→ `pg_dump` 备份 `androidapm-pre-b148f02-20261219T110349Z.dump`（SHA-256 `81ae2884…`，已拉回本机 `.local/backups/`）→ 迁移 `0011→0012`（三索引 valid、回填空操作）→ 切换 compose 三服务与公网容器 → 41 项验收通过 → `current` 切换。过程记录：`compose run --build migrate` 因覆盖文件固定 `image: androidapm-server:seoul-staging` 会覆盖活动标签（文件系统层与发布镜像完全相同，仅缺 revision 标签），已重新打回冒烟过的发布镜像再切换；一次 SSH 中断发生在切换脚本启动前，经只读核对确认无部分状态后重跑。
+
+**待办**：真机 E2E 回归（宿主接线/采集能力需新客户端上报）、OTLP 导出验收、主机安全事件、PITR 仍为外部项；以后发布 `migrate` 时避免 `--build` 覆盖活动标签（先 tag 发布镜像，`run --no-build`）。
 
 ## 2026-12-03 全仓审计修复轮（损坏 / 不一致 / 低效 / 残留四类收敛）
 
