@@ -27,6 +27,9 @@ from androidapm_server.domain import NativeFrameIdentity
 
 NATIVE_FRAME_PATTERN = re.compile(r"(?m)^\s*#\d+\s+pc\s+([0-9a-fA-F]+)\s+(\S+)([^\n]*)$")
 NATIVE_INLINE_BUILD_ID = re.compile(r"\(BuildId:\s*([0-9a-fA-F]+)\)")
+# Raw stack field spellings; input_sha256 is derived from the first one present.
+JAVA_STACK_KEYS = ("stackTrace", "stack_trace")
+NATIVE_STACK_KEYS = ("backtrace",)
 MAX_NATIVE_FRAMES = 256
 MAX_TOOL_OUTPUT_BYTES = 1 * 1_024 * 1_024
 TOOL_READ_CHUNK_BYTES = 64 * 1_024
@@ -74,7 +77,7 @@ async def symbolize_job(
             "artifact_blob_missing", "The registered symbol artifact file is missing", True
         )
     if job.job_type == SYMBOL_JOB_JAVA:
-        stack = _stack_from_payload(job, ("stackTrace", "stack_trace"))
+        stack = _stack_from_payload(job, JAVA_STACK_KEYS)
         command = _parse_command(retrace_command_json, "retrace")
         output = await _run_tool([*command, str(artifact_path)], stack.encode(), timeout_seconds)
         return _result(output, Path(command[0]).name, retrace_tool_version)
@@ -98,7 +101,7 @@ async def symbolize_job(
 
 def native_frames_for_job(job: SymbolizationJob) -> tuple[NativeFrameIdentity, ...]:
     """Require a complete one-to-one match of typed occurrence frames and raw backtrace."""
-    stack = _stack_from_payload(job, ("backtrace",))
+    stack = _stack_from_payload(job, NATIVE_STACK_KEYS)
     matches = NATIVE_FRAME_PATTERN.findall(stack)
     if not matches:
         raise SymbolizationFailure(

@@ -28,7 +28,11 @@ from androidapm_server.constants import (
     ALERT_STATE_OK,
     ALERT_TRANSITION_FIRING,
     ALERT_TRANSITION_RESOLVED,
+    ANR_EVENT,
+    JAVA_CRASH_EVENT,
     MAX_IDENTIFIER_BYTES,
+    NATIVE_CRASH_EVENT,
+    TOMBSTONE_CRASH_EVENT,
 )
 from androidapm_server.db.leases import lease_claim_time, lease_write_time
 from androidapm_server.db.models import AlertDelivery, AlertInstance, AlertRule, Tenant
@@ -43,10 +47,10 @@ from androidapm_server.timeutil import as_utc
 
 logger = structlog.get_logger(__name__)
 ALERT_COUNT_EVENTS = {
-    "crash.count": frozenset({("crash", "java_crash")}),
-    "native_crash.count": frozenset({("crash", "native_crash")}),
-    "native_tombstone.count": frozenset({("crash", "tombstone_crash")}),
-    "anr.count": frozenset({("anr", "anr_detected")}),
+    "crash.count": frozenset({JAVA_CRASH_EVENT}),
+    "native_crash.count": frozenset({NATIVE_CRASH_EVENT}),
+    "native_tombstone.count": frozenset({TOMBSTONE_CRASH_EVENT}),
+    "anr.count": frozenset({ANR_EVENT}),
     "network.error_count": frozenset({("network", "network_error")}),
 }
 ALERT_RULE_LIMIT = 100

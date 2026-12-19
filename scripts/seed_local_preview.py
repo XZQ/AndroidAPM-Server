@@ -17,6 +17,7 @@ from sqlalchemy.engine import make_url
 
 from androidapm_server.auth import generate_ingest_key
 from androidapm_server.config import get_settings
+from androidapm_server.constants import INCIDENT_EVENTS
 from androidapm_server.db.inbox import insert_batch
 from androidapm_server.db.models import AuditLog, InboxEvent, IngestKey, QueryKey, Tenant
 from androidapm_server.db.session import get_session_factory
@@ -44,14 +45,6 @@ TENANT_NAME = "Local Preview"
 APP_ID = "com.apm.sample.debug"
 ENVIRONMENT = "local"
 LEGACY_RELEASE = "1.9.0-legacy"
-_INCIDENT_EVENTS = frozenset(
-    {
-        ("crash", "java_crash"),
-        ("anr", "anr_detected"),
-        ("crash", "native_crash"),
-        ("crash", "tombstone_crash"),
-    }
-)
 # Occurrence must stay inside the default 900s late window so the preview demonstrates
 # a fresh release comparison instead of a permanently LATE baseline.
 _BUCKET_SECONDS = 10 * 60
@@ -285,11 +278,11 @@ def _fixture_events(bucket_id: str, timestamp_ms: int) -> list[ApmEvent]:
         if (contract.module, contract.name) not in {
             ("core", "session_start"),
             ("crash", "app_exit"),
-            *_INCIDENT_EVENTS,
+            *INCIDENT_EVENTS,
         }:
             grouped[(contract.module, contract.name)] = {}
     for field in PERFORMANCE_FIELDS:
-        if (field.module, field.name) in _INCIDENT_EVENTS:
+        if (field.module, field.name) in INCIDENT_EVENTS:
             continue
         fields = grouped.setdefault((field.module, field.name), {})
         fields[field.field] = (
@@ -300,7 +293,7 @@ def _fixture_events(bucket_id: str, timestamp_ms: int) -> list[ApmEvent]:
         if field.sample_count_field is not None:
             fields[field.sample_count_field] = 20
     for dimension in DIMENSION_FIELDS:
-        if (dimension.module, dimension.name) in _INCIDENT_EVENTS:
+        if (dimension.module, dimension.name) in INCIDENT_EVENTS:
             continue
         fields = grouped[(dimension.module, dimension.name)]
         fields[dimension.field] = (
@@ -425,12 +418,7 @@ def _event(
     timestamp_ms: int,
 ) -> ApmEvent:
     """Build one V3-shaped occurrence event for the local scenario."""
-    incident = (module, name) in {
-        ("crash", "java_crash"),
-        ("anr", "anr_detected"),
-        ("crash", "native_crash"),
-        ("crash", "tombstone_crash"),
-    }
+    incident = (module, name) in INCIDENT_EVENTS
     return ApmEvent(
         timestamp=timestamp_ms,
         event_id=event_id,

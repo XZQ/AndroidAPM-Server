@@ -35,7 +35,11 @@ from androidapm_server.constants import (
 from androidapm_server.db.leases import lease_claim_time, lease_write_time
 from androidapm_server.db.models import InboxEvent, SymbolArtifact, SymbolizationJob, utc_now
 from androidapm_server.domain import ApmEvent, IdentityQuality, IngestMetadata
-from androidapm_server.symbolization import native_frames_for_job
+from androidapm_server.symbolization import (
+    JAVA_STACK_KEYS,
+    NATIVE_STACK_KEYS,
+    native_frames_for_job,
+)
 from androidapm_server.timeutil import as_utc
 
 JAVA_CRASH_NAMES = frozenset({"java_crash"})
@@ -544,7 +548,7 @@ def _job_type(event: ApmEvent) -> str | None:
 
 def _stack_value(payload: dict[str, Any], job_type: str) -> str:
     """Read current and compatibility stack field spellings without coercing objects."""
-    keys = ("stackTrace", "stack_trace") if job_type == SYMBOL_JOB_JAVA else ("backtrace",)
+    keys = JAVA_STACK_KEYS if job_type == SYMBOL_JOB_JAVA else NATIVE_STACK_KEYS
     for key in keys:
         value = _payload_fields(payload).get(key)
         if isinstance(value, str):

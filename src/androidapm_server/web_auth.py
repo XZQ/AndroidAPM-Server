@@ -24,6 +24,7 @@ from androidapm_server.query_auth import (
     authenticate_query_key,
     authenticate_query_key_id,
 )
+from androidapm_server.timeutil import as_utc
 from androidapm_server.tokens import b64url_decode, b64url_encode
 
 WEB_SESSION_COOKIE = "androidapm_session"
@@ -60,7 +61,7 @@ def create_web_session(principal: QueryPrincipal, settings: Settings) -> NewWebS
     now = int(datetime.now(UTC).timestamp())
     expires_at = now + settings.web_session_ttl_seconds
     if principal.expires_at is not None:
-        expires_at = min(expires_at, int(principal.expires_at.timestamp()))
+        expires_at = min(expires_at, int(as_utc(principal.expires_at).timestamp()))
     if expires_at <= now:
         raise _invalid_web_session()
 

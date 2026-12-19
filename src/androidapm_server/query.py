@@ -16,12 +16,20 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from androidapm_server.constants import (
+    ANR_EVENT,
+    ANR_SESSION_FAILURE_EVENTS,
+    CRASH_SESSION_FAILURE_EVENTS,
     EVENT_FAMILIES,
     EVIDENCE_AVAILABLE,
     EVIDENCE_EXPIRED,
     EVIDENCE_MISSING,
     EVIDENCE_RETENTION_UNKNOWN,
+    HISTORICAL_EVENTS,
+    INCIDENT_EVENTS,
+    JAVA_CRASH_EVENT,
+    LIVE_INCIDENT_EVENTS,
     MAX_IDENTIFIER_BYTES,
+    NATIVE_CRASH_EVENT,
     QUERY_STATE_DEGRADED,
     QUERY_STATE_LATE,
     QUERY_STATE_NO_DATA,
@@ -29,6 +37,8 @@ from androidapm_server.constants import (
     QUERY_STATE_UNAVAILABLE,
     QUERY_STATE_UNKNOWN_COVERAGE,
     QUERY_STATE_ZERO,
+    SDK_HEALTH_EVENT,
+    TOMBSTONE_CRASH_EVENT,
 )
 from androidapm_server.db.models import InboxEvent, ReleaseDecision
 from androidapm_server.db.query import HostIntegrationStateCount, QueryFact, query_bucket_ms
@@ -52,11 +62,6 @@ INCIDENT_CAPTURE_DISABLED_REASON = "INCIDENT_CAPTURE_DISABLED"
 INCIDENT_CAPTURE_CAPABILITY_UNKNOWN_REASON = "INCIDENT_CAPTURE_CAPABILITY_UNKNOWN"
 HOST_INTEGRATION_NOT_REPORTED_REASON = "HOST_INTEGRATION_NOT_REPORTED"
 HOST_INTEGRATION_COVERAGE_INCOMPLETE_REASON = "HOST_INTEGRATION_COVERAGE_INCOMPLETE"
-LIVE_INCIDENT_EVENTS = frozenset(
-    {("crash", "java_crash"), ("anr", "anr_detected"), ("crash", "native_crash")}
-)
-INCIDENT_EVENTS = LIVE_INCIDENT_EVENTS | {("crash", "tombstone_crash")}
-HISTORICAL_EVENTS = frozenset({("crash", "app_exit"), ("crash", "tombstone_crash")})
 
 
 def _to_camel(value: str) -> str:
@@ -844,16 +849,16 @@ def _bucket_incidents(
     if not eligible:
         return None, None, None, None, QUERY_STATE_UNAVAILABLE
     java = sum(
-        fact.weight for fact in eligible if (fact.module, fact.name) == ("crash", "java_crash")
+        fact.weight for fact in eligible if (fact.module, fact.name) == JAVA_CRASH_EVENT
     )
     anr = sum(
-        fact.weight for fact in eligible if (fact.module, fact.name) == ("anr", "anr_detected")
+        fact.weight for fact in eligible if (fact.module, fact.name) == ANR_EVENT
     )
     native = sum(
-        fact.weight for fact in eligible if (fact.module, fact.name) == ("crash", "native_crash")
+        fact.weight for fact in eligible if (fact.module, fact.name) == NATIVE_CRASH_EVENT
     )
     tombstone = sum(
-        fact.weight for fact in eligible if (fact.module, fact.name) == ("crash", "tombstone_crash")
+        fact.weight for fact in eligible if (fact.module, fact.name) == TOMBSTONE_CRASH_EVENT
     )
     state = QUERY_STATE_PRESENT if java or anr or native or tombstone else QUERY_STATE_ZERO
     if len(eligible) < len(declared):
@@ -887,7 +892,7 @@ def build_data_quality(
         for fact in selected
         if _occurrence_bound(fact) and fact.installation_hmac is not None
     )
-    sdk_facts = [fact for fact in selected if (fact.module, fact.name) == ("core", "sdk_health")]
+    sdk_facts = [fact for fact in selected if (fact.module, fact.name) == SDK_HEALTH_EVENT]
     dropped = [
         fact
         for fact in sdk_facts
@@ -1214,16 +1219,16 @@ def _release_slice(
     eligible = [fact for fact in declared if _occurrence_bound(fact)]
     incidents = [fact for fact in eligible if (fact.module, fact.name) in LIVE_INCIDENT_EVENTS]
     java_count = sum(
-        fact.weight for fact in incidents if (fact.module, fact.name) == ("crash", "java_crash")
+        fact.weight for fact in incidents if (fact.module, fact.name) == JAVA_CRASH_EVENT
     )
     anr_count = sum(
-        fact.weight for fact in incidents if (fact.module, fact.name) == ("anr", "anr_detected")
+        fact.weight for fact in incidents if (fact.module, fact.name) == ANR_EVENT
     )
     native_count = sum(
-        fact.weight for fact in eligible if (fact.module, fact.name) == ("crash", "native_crash")
+        fact.weight for fact in eligible if (fact.module, fact.name) == NATIVE_CRASH_EVENT
     )
     tombstone_count = sum(
-        fact.weight for fact in eligible if (fact.module, fact.name) == ("crash", "tombstone_crash")
+        fact.weight for fact in eligible if (fact.module, fact.name) == TOMBSTONE_CRASH_EVENT
     )
     active_installations = {
         fact.installation_hmac for fact in eligible if fact.installation_hmac is not None
@@ -1237,7 +1242,7 @@ def _release_slice(
     release_coverage = _sample_count(eligible) / _sample_count(declared) if declared else None
     installation_coverage = installation_eligible / _sample_count(eligible) if eligible else None
     late_count = sum(fact.weight for fact in eligible if _is_late(fact, late_after_ms))
-    sdk_facts = [fact for fact in eligible if (fact.module, fact.name) == ("core", "sdk_health")]
+    sdk_facts = [fact for fact in eligible if (fact.module, fact.name) == SDK_HEALTH_EVENT]
     dropped = [
         fact
         for fact in sdk_facts
@@ -1492,15 +1497,15 @@ def _session_metrics(
         {
             (fact.session_hmac_key_version, fact.session_hmac)
             for fact in known
-            if (fact.module, fact.name) in {("crash", "java_crash"), ("crash", "native_crash")}
+            if (fact.module, fact.name) in CRASH_SESSION_FAILURE_EVENTS
         },
         {
             (fact.session_hmac_key_version, fact.session_hmac)
             for fact in known
-            if (fact.module, fact.name) == ("anr", "anr_detected")
+            if (fact.module, fact.name) in ANR_SESSION_FAILURE_EVENTS
         },
     )
-    health = [fact for fact in known if (fact.module, fact.name) == ("core", "sdk_health")]
+    health = [fact for fact in known if (fact.module, fact.name) == SDK_HEALTH_EVENT]
     health_sessions = {(fact.session_hmac_key_version, fact.session_hmac) for fact in health}
     capture_channels = (
         [

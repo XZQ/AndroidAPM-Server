@@ -13,6 +13,7 @@ from androidapm_server.constants import (
     EVENT_FAMILIES,
     EVIDENCE_AVAILABLE,
     EVIDENCE_EXPIRED,
+    INCIDENT_EVENTS,
     MAX_FUTURE_SKEW_SECONDS,
     NORMALIZATION_VERSION,
     OTLP_INT64_MAX,
@@ -148,14 +149,6 @@ for _definition in FIELD_REGISTRY:
     _key = (_definition.module, _definition.name)
     _REGISTRY_BY_EVENT[_key] = (*_REGISTRY_BY_EVENT.get(_key, ()), _definition)
 
-_INCIDENT_EVENTS = frozenset(
-    {
-        ("crash", "java_crash"),
-        ("anr", "anr_detected"),
-        ("crash", "native_crash"),
-        ("crash", "tombstone_crash"),
-    }
-)
 _STACK_FIELDS = {
     ("crash", "java_crash"): ("stackTrace",),
     ("anr", "anr_detected"): ("mainThreadStack", "stackSamples"),
@@ -300,7 +293,7 @@ def _incident_fingerprint(
 ) -> str | None:
     """Hash normalized stack evidence while keeping raw sensitive text out of indexes."""
     event_key = (event.module, event.name)
-    if event_key not in _INCIDENT_EVENTS:
+    if event_key not in INCIDENT_EVENTS:
         return None
     if event.name in {"native_crash", "tombstone_crash"}:
         return _native_fingerprint(event, native_frames)

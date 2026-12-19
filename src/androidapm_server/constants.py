@@ -134,15 +134,34 @@ ALERT_DELIVERY_FAILED = "FAILED"
 ALERT_DELIVERY_SUPPRESSED = "SUPPRESSED"
 ALERT_EPISODE_CLOSED_BY_DISABLE = "RULE_DISABLED"
 
+# Exact client (module, name) identities behind every incident-derived product fact.
+# ``crash`` module membership alone is not a crash: it also carries app_exit/tombstone.
+JAVA_CRASH_EVENT = ("crash", "java_crash")
+NATIVE_CRASH_EVENT = ("crash", "native_crash")
+TOMBSTONE_CRASH_EVENT = ("crash", "tombstone_crash")
+ANR_EVENT = ("anr", "anr_detected")
+APP_EXIT_EVENT = ("crash", "app_exit")
+SDK_HEALTH_EVENT = ("core", "sdk_health")
+SESSION_START_EVENT = ("core", "session_start")
+HOST_INTEGRATION_EVENT = ("core", "host_integration")
+# Live incidents are observed while the release was running; tombstones/app_exit are
+# historical evidence that never counts as a live session failure.
+LIVE_INCIDENT_EVENTS = frozenset({JAVA_CRASH_EVENT, NATIVE_CRASH_EVENT, ANR_EVENT})
+INCIDENT_EVENTS = LIVE_INCIDENT_EVENTS | {TOMBSTONE_CRASH_EVENT}
+HISTORICAL_EVENTS = frozenset({APP_EXIT_EVENT, TOMBSTONE_CRASH_EVENT})
+# Sessions failing crash-free vs ANR-free are counted from these exact events.
+CRASH_SESSION_FAILURE_EVENTS = frozenset({JAVA_CRASH_EVENT, NATIVE_CRASH_EVENT})
+ANR_SESSION_FAILURE_EVENTS = frozenset({ANR_EVENT})
+
 EVENT_FAMILIES: dict[tuple[str, str], str] = {
-    ("crash", "java_crash"): "JAVA_CRASH",
-    ("crash", "native_crash"): "NATIVE_CRASH",
-    ("crash", "tombstone_crash"): "NATIVE_TOMBSTONE",
-    ("anr", "anr_detected"): "ANR",
-    ("crash", "app_exit"): "APP_EXIT",
-    ("core", "sdk_health"): "SDK_HEALTH",
-    ("core", "session_start"): "SESSION_START",
-    ("core", "host_integration"): "HOST_INTEGRATION",
+    JAVA_CRASH_EVENT: "JAVA_CRASH",
+    NATIVE_CRASH_EVENT: "NATIVE_CRASH",
+    TOMBSTONE_CRASH_EVENT: "NATIVE_TOMBSTONE",
+    ANR_EVENT: "ANR",
+    APP_EXIT_EVENT: "APP_EXIT",
+    SDK_HEALTH_EVENT: "SDK_HEALTH",
+    SESSION_START_EVENT: "SESSION_START",
+    HOST_INTEGRATION_EVENT: "HOST_INTEGRATION",
 }
 
 QUERY_RAW_PURPOSES = frozenset(
