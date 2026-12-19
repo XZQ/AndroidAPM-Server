@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from androidapm_server.constants import (
     INBOX_STATUS_DEAD_LETTER,
@@ -42,7 +43,9 @@ async def claim_batch(
         ),
     )
     statement = (
+        # Export reads symbolization provenance for every claimed row.
         select(InboxEvent)
+        .options(selectinload(InboxEvent.symbolization_job))
         .where(claimable, InboxEvent.raw_pruned_at.is_(None))
         .order_by(InboxEvent.id)
         .limit(limit)

@@ -24,6 +24,7 @@ from sqlalchemy import cast as sql_cast
 from sqlalchemy.engine import Result, RowMapping
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from androidapm_server.constants import (
     EVIDENCE_AVAILABLE,
@@ -531,8 +532,10 @@ async def list_scoped_events(
     cursor: tuple[int, int] | None,
 ) -> tuple[list[InboxEvent], bool]:
     """Return one deterministic event page inside the credential's fixed data scope."""
-    statement: Select[tuple[InboxEvent]] = select(InboxEvent).where(
-        *_scope_window_predicates(principal, from_ms, to_ms)
+    statement: Select[tuple[InboxEvent]] = (
+        select(InboxEvent)
+        .options(selectinload(InboxEvent.symbolization_job))
+        .where(*_scope_window_predicates(principal, from_ms, to_ms))
     )
     if release_version is not None:
         statement = statement.where(InboxEvent.app_version == release_version)
@@ -573,6 +576,7 @@ async def list_trace_linked_events(
     """Return the newest non-span events that declare this exact trace identity."""
     statement: Select[tuple[InboxEvent]] = (
         select(InboxEvent)
+        .options(selectinload(InboxEvent.symbolization_job))
         .where(
             *_scope_window_predicates(principal, from_ms, to_ms),
             InboxEvent.payload_json["module"].as_string() != "trace",
@@ -594,11 +598,15 @@ async def get_scoped_event(
     event_id: str,
 ) -> InboxEvent | None:
     """Find one event without exposing whether another tenant owns the identifier."""
-    statement = select(InboxEvent).where(
-        InboxEvent.tenant_id == principal.tenant_id,
-        InboxEvent.app_id == principal.app_id,
-        InboxEvent.environment == principal.environment,
-        InboxEvent.event_id == event_id,
+    statement = (
+        select(InboxEvent)
+        .options(selectinload(InboxEvent.symbolization_job))
+        .where(
+            InboxEvent.tenant_id == principal.tenant_id,
+            InboxEvent.app_id == principal.app_id,
+            InboxEvent.environment == principal.environment,
+            InboxEvent.event_id == event_id,
+        )
     )
     return cast(
         InboxEvent | None,

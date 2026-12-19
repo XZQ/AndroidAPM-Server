@@ -41,6 +41,10 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+# Mirrors migration 0012; the partial index predicate must stay byte-identical to it.
+_TERMINAL_UNPRUNED = "raw_pruned_at IS NULL AND status IN ('delivered', 'dead_letter')"
+
+
 class Tenant(Base):
     """Top-level isolation boundary for credentials and telemetry."""
 
@@ -186,6 +190,15 @@ class InboxEvent(Base):
         ),
         # Covering index for scoped pipeline status counts in GET /v1/manage/settings (0011).
         Index("ix_inbox_scope_status", "tenant_id", "app_id", "environment", "status"),
+        # Terminal, unpruned rows by finalize time: the retention prune walks this
+        # partial index in order instead of scanning every retained identity (0012).
+        Index(
+            "ix_inbox_retention_finalized",
+            "finalized_at",
+            "id",
+            postgresql_where=text(_TERMINAL_UNPRUNED),
+            sqlite_where=text(_TERMINAL_UNPRUNED),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BIGINT_PRIMARY_KEY, primary_key=True, autoincrement=True)
@@ -279,8 +292,10 @@ class InboxEvent(Base):
         default=dict,
         server_default=text("'{}'"),
     )
+    # Loaded explicitly (selectinload) by the query, export and retention paths that read
+    # it; "raise" keeps the ingest hot path from paying a selectin per batch.
     symbolization_job: Mapped[SymbolizationJob | None] = relationship(
-        back_populates="inbox_event", uselist=False, lazy="selectin"
+        back_populates="inbox_event", uselist=False, lazy="raise"
     )
 
 
@@ -427,7 +442,11 @@ class AuditLog(Base):
     """Security and control-plane audit record without secret material."""
 
     __tablename__ = "audit_logs"
-    __table_args__ = (Index("ix_audit_tenant_created", "tenant_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_audit_tenant_created", "tenant_id", "created_at"),
+        # Audit retention prunes by creation time regardless of tenant (0012).
+        Index("ix_audit_created", "created_at", "id"),
+    )
 
     id: Mapped[int] = mapped_column(BIGINT_PRIMARY_KEY, primary_key=True, autoincrement=True)
     tenant_id: Mapped[str | None] = mapped_column(String(64))
@@ -497,7 +516,11 @@ class AlertInstance(Base):
     """One firing episode with an explicit acknowledgement and recovery time."""
 
     __tablename__ = "alert_instances"
-    __table_args__ = (Index("ix_alert_instance_rule_time", "rule_id", "triggered_at"),)
+    __table_args__ = (
+        Index("ix_alert_instance_rule_time", "rule_id", "triggered_at"),
+        # Resolved episodes are pruned by age in bounded batches (0012).
+        Index("ix_alert_instance_resolved", "resolved_at", "id"),
+    )
 
     id: Mapped[int] = mapped_column(BIGINT_PRIMARY_KEY, primary_key=True, autoincrement=True)
     rule_id: Mapped[int] = mapped_column(
@@ -530,6 +553,8 @@ class AlertDelivery(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default=ALERT_DELIVERY_PENDING)
     attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    # Deliveries claim with a bare uuid4 hex token; the generic lease owner helper emits
+    # up to 128 characters and must not be reused here without widening this column.
     lease_owner: Mapped[str | None] = mapped_column(String(64))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -231,10 +231,14 @@ async def test_complete_crash_waits_for_symbols_but_missing_metadata_exports_raw
 
     async with factory() as session:
         complete_inbox = await session.scalar(
-            select(InboxEvent).where(InboxEvent.event_id == "complete")
+            select(InboxEvent)
+            .options(selectinload(InboxEvent.symbolization_job))
+            .where(InboxEvent.event_id == "complete")
         )
         incomplete_inbox = await session.scalar(
-            select(InboxEvent).where(InboxEvent.event_id == "incomplete")
+            select(InboxEvent)
+            .options(selectinload(InboxEvent.symbolization_job))
+            .where(InboxEvent.event_id == "incomplete")
         )
         assert complete_inbox is not None
         assert incomplete_inbox is not None
@@ -256,7 +260,9 @@ async def test_disabled_symbolizer_records_status_without_blocking_raw_export(
         await enqueue_symbolization_jobs(session, metadata(), [event], enabled=False)
         await session.commit()
     async with factory() as session:
-        inbox = await session.scalar(select(InboxEvent))
+        inbox = await session.scalar(
+            select(InboxEvent).options(selectinload(InboxEvent.symbolization_job))
+        )
         assert inbox is not None and inbox.status == INBOX_STATUS_PENDING
         assert inbox.symbolization_job is not None
         assert inbox.symbolization_job.status == "disabled"

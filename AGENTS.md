@@ -52,6 +52,8 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 
 2026-11-29 现状（覆盖上文）：首尔云端线上运行 `94abea0`（迁移 head `20261126_0011`，十一版，`ix_inbox_scope_status`/`ix_symbol_job_tenant_status` 索引已在云端 PG 落库；运行时 env=staging、export=false）；仓库 HEAD 已前进至 `56173cc`（代码提交 `447bdc3`，远端 CI 全绿但**尚未部署**，线上仍为 `94abea0`）。部署配置已回收（docs/13 第 0 节），本机具备 SSH 通道，已完成首次异地 pg_dump 拉取与临时库 pg_restore 演练，以及首次真机 Strict V3 全链路 E2E 实测（Xiaomi `22041216UC` / Android 14 → 首尔 `94abea0`，97 条 V3 事件 / 15 模块 / 29 事件族 / 88 项性能指标与公网全接口闭环）。数值契约 **246**（66 事件 / 29 固定类别）；客户端 65 固定事件全覆盖。当前验证以 `docs/PROJECT_HANDOFF.md` 最新条目为准。
 
+2026-12-19 现状（覆盖上文）：迁移 head `20261219_0012`（十二版，回填终态 `finalized_at` 并补保留/告警/审计清理索引）；服务端 Normalization v4 / **246 数值字段 / 67 事件 / 35 固定类别**（新增 `core/host_integration` 与 `sdk_health` 采集能力布尔）；宿主接线覆盖在 SQL 侧按接线点×状态归约，分母与会话率同为窗口内有效 `session_start` 的会话；告警指标只统计 occurrence-bound 事件，停用规则会显式关闭其实例；符号化工具启动前的可重试失败计入重试预算。首尔云端仍为 `94abea0`，**以上均未部署**。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2026-12-19 条目为准。
+
 ## Non-negotiable invariants
 
 - A `2xx` ingest response means the complete batch was durably committed to the inbox.

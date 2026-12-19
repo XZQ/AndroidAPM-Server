@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import and_, delete, exists, func, or_, select, text, tuple_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
 
 from androidapm_server.config import Settings
 from androidapm_server.constants import (
@@ -122,28 +123,29 @@ async def maintain_once(
                     SymbolizationJob.status.in_(UNFINISHED_SYMBOL_STATUSES),
                 )
             )
-            terminal_time = func.coalesce(
-                InboxEvent.finalized_at, InboxEvent.delivered_at, InboxEvent.next_attempt_at
-            )
             statement = (
                 select(InboxEvent)
+                # Every terminal writer sets finalized_at (legacy rows were backfilled by
+                # migration 0012), so the prune walks ix_inbox_retention_finalized in order
+                # instead of evaluating COALESCE over every retained row.
+                .options(selectinload(InboxEvent.symbolization_job))
                 .where(
                     InboxEvent.raw_pruned_at.is_(None),
                     ~unfinished,
                     or_(
                         and_(
                             InboxEvent.status == INBOX_STATUS_DELIVERED,
-                            terminal_time
+                            InboxEvent.finalized_at
                             <= observed - timedelta(days=settings.delivered_retention_days),
                         ),
                         and_(
                             InboxEvent.status == INBOX_STATUS_DEAD_LETTER,
-                            terminal_time
+                            InboxEvent.finalized_at
                             <= observed - timedelta(days=settings.dead_letter_retention_days),
                         ),
                     ),
                 )
-                .order_by(InboxEvent.id)
+                .order_by(InboxEvent.finalized_at, InboxEvent.id)
                 .limit(settings.retention_batch_size)
             )
             if session.bind is not None and session.bind.dialect.name == "postgresql":

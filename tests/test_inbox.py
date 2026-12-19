@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import selectinload
 
 from androidapm_server.db.base import Base
 from androidapm_server.db.inbox import insert_batch
@@ -295,7 +296,10 @@ async def test_every_durable_projection_uses_minimized_evidence(
         item = item.model_copy(update={"occurrence": None})
     await insert_batch(session, meta, [item], KEYS_V1)
     await session.commit()
-    row = await session.scalar(select(InboxEvent))
+    # The OTLP mapping reads symbolization provenance; load it explicitly like the worker.
+    row = await session.scalar(
+        select(InboxEvent).options(selectinload(InboxEvent.symbolization_job))
+    )
     assert row is not None
     for document in (row.payload_json, row.normalized_json, row.native_identity_json):
         assert plaintext not in json.dumps(document)

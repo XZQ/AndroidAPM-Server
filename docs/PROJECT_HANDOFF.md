@@ -1,6 +1,18 @@
 # AndroidAPM-Server 项目交接
 
-> 当前基线：2026-12-05，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+> 当前基线：2026-12-19，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+
+## 2026-12-19 全仓审计第二轮 + 宿主接线特性收口（本地已验证，未部署）
+
+审计起点 `25f1437`，工作区含未提交的宿主接线/采集能力/Trace 关联事件特性；本轮逐项修复并分组提交，迁移 head 前进至 `20261219_0012`（十二版）。
+
+- **特性收口（`feat`）**：`core/host_integration` + 3 个采集能力布尔注册为固定类别（事件 66→67、类别 29→35、数值契约仍 246）；宿主接线覆盖改为 SQL 侧「每会话每接线点最新有效快照」归约，分母统一为窗口内有效 `session_start` 的会话，不再占用查询行预算；crash-free/ANR-free 在通道关闭时 UNAVAILABLE、未上报时 UNKNOWN_COVERAGE；Trace 详情返回声明同一 traceId 的关联事件；新增 PostgreSQL 集成回归（CI 执行）。
+- **告警（`fix`）**：SQL 计数与 `.p95` 指标只统计 occurrence-bound 事件（未限定版本亦然，V2 批次声明不再触发或稀释规则）；停用规则在同一次更新中关闭未恢复实例（`evidence.resolvedBy=RULE_DISABLED`，不发 RESOLVED 通知），定义可再编辑；告警状态/投递状态入常量。
+- **符号化（`fix`）**：工具启动前的可重试失败（制品解析、租约预算）计入重试预算，持续卡住的任务终止并放行 raw；信号终止的工具（返回码为负）记为可重试 `tool_crashed`；`symbols_missing` 周期重查每小时翻倍、上限 1 小时，上传唤醒按 id 分页。
+- **保留与索引（`perf`，迁移 `20261219_0012`）**：清理谓词改用回填后的 `finalized_at` 走部分索引 `ix_inbox_retention_finalized`；补 `alert_instances(resolved_at, id)`、`audit_logs(created_at, id)` 索引；`InboxEvent.symbolization_job` 改为显式加载，去掉 ingest 热路径每批次一次的额外 SELECT。
+- **CLI/测试一致性（`fix`）**：`publish-config` 与 Web 共用 16 KiB 正文上限；`requeue-dead-letters` 拒绝空白 `--actor`；配额回滚/新分钟回归补显式断言；statement_timeout 由常量推导。
+
+未改并记录：容量准入的全局锁 `SUM` 与保留清理的实际计划仍需真实 PostgreSQL 数据规模评估（ADR 0008）。
 
 ## 2026-12-03 全仓审计修复轮（损坏 / 不一致 / 低效 / 残留四类收敛）
 
