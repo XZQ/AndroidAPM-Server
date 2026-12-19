@@ -4,7 +4,9 @@
 
 ## 2026-12-19 全仓审计第二轮 + 宿主接线特性收口（本地已验证，未推送、未部署）
 
-审计起点 `25f1437`；工作区含另一会话未提交的宿主接线/采集能力/Trace 关联事件特性，本轮按「逐个修复、验证、提交」分组落地为 7 个提交，迁移 head 前进至 `20261219_0012`（十二版）。**首尔线上仍为 `94abea0`，以下全部未部署；远端 CI 状态未核验（本机无 `gh`）。**
+审计起点 `25f1437`；工作区含另一会话未提交的宿主接线/采集能力/Trace 关联事件特性，本轮按「逐个修复、验证、提交」分组落地为 7 个提交，迁移 head 前进至 `20261219_0012`（十二版）。**首尔线上仍为 `94abea0`，以下全部未部署。**
+
+**远端 CI 核验（2026-12-19）**：推送 `485015b` 后 GitHub Actions **CI run #49**（run 50445706384）整体 **success**（约 3.5 分钟），覆盖本机无法执行的部分：PostgreSQL 迁移往返（含 `20261219_0012` 回填）、8 项 PostgreSQL 集成测试（含新增的宿主接线 SQL 归约回归）、POSIX 信号终止工具分类用例、compose 基础/生产 overlay `config` 与镜像构建。本机无 `gh`，状态经 Actions 公共页面核对；仓库 HEAD、远端分支与 `git ls-remote` 均为 `485015b`。补记此前未核验的两条：`25f1437` 的 CI #48 **success**（3m24s），`87b84b6` 的 CI #47 因 22 秒后的新推送被并发组 **cancelled**（其改动已包含在 #48 中）。
 
 - **特性收口（`c392821 feat`）**：`core/host_integration` 与 `sdk_health` 的 3 个采集能力布尔注册为固定类别（事件 66→67、类别 29→**35**、数值契约仍 246；并发草稿写成的 33 漏计了 `integration_point`/`integration_state`，性能页实际渲染 35 个类别）。宿主接线覆盖改为 SQL 侧「每会话每接线点最新有效快照」的接线点×状态归约（`ROW_NUMBER()` + 相关 `EXISTS`），分母统一为窗口内有效 `session_start` 的会话（与会话率一致），结果以目录为上界，不再因会话/快照数触发 `query_max_rows` 422；未注册快照只计数。crash-free/ANR-free：通道关闭=UNAVAILABLE、未上报=UNKNOWN_COVERAGE。Trace 详情返回声明同一 `traceId` 的关联事件（≤200）；事件元数据含校验后的 `traceId/spanId`。新增 PostgreSQL 集成回归（CI 执行）。
 - **CLI/测试/常量（`19d45da fix`）**：`publish-config` 与 Web 共用 16 KiB 正文上限；`requeue-dead-letters` 拒绝空白 `--actor`；配额回滚/新分钟回归补显式计数断言；statement_timeout 由常量推导；`"OCCURRENCE_BOUND"` 字面量改枚举。
@@ -18,7 +20,7 @@
 
 **本轮完整门禁（本机，最终提交状态）**：Ruff `All checks passed`；mypy **66 source files** 无问题；pytest **657 passed / 2 skipped**（跳过：未配置 `APM_TEST_NDK_BIN`；Windows 不适用 POSIX 信号返回码用例，CI Linux 会执行）；12 版迁移 SQLite `upgrade head`/`check`/`downgrade -1`/`upgrade`/`downgrade base` 往返无漂移；16 份文档校验、secret scan、`git diff --check` 通过；前端 ESLint / TypeScript / Vitest **8 suites 37 tests** / Vite 生产构建通过（CSS 30.83 kB / gzip 6.74 kB，JS 326.92 kB / gzip 102.67 kB）。本机无 Docker / PostgreSQL：镜像构建、compose overlay 与 8 项 PostgreSQL 集成测试（含新增的宿主接线归约）仍由推送后的 CI 验证。
 
-**待办**：推送后核对 CI（含新增 PG 集成回归）再按 runbook 部署；部署前需执行 `check_production_config.py`（staging 现已同样要求）；`87b84b6`/`25f1437`（导出关闭时不再要求 HTTPS OTLP 端点）同样尚无部署与 CI 记录。
+**待办**：按 runbook 部署（含 `87b84b6`/`25f1437` 的部署前门禁放宽与迁移 `20261219_0012`）；部署前需执行 `check_production_config.py`（staging 现已同样要求，导出关闭时不再要求 HTTPS OTLP 端点）。
 
 ## 2026-12-03 全仓审计修复轮（损坏 / 不一致 / 低效 / 残留四类收敛）
 
