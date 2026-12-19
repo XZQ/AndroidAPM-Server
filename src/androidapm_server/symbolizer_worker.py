@@ -60,6 +60,7 @@ async def symbolize_once(owner: str) -> int:
         if not jobs:
             break
         job = jobs[0]
+        claimed_attempts = job.attempt_count
         try:
             # Bound resolution, attempt accounting, tool execution and completion together.
             # Leave a margin to record a retry; an expired claim is always left for reclaim.
@@ -76,9 +77,17 @@ async def symbolize_once(owner: str) -> int:
                     "The symbolization job exceeded its lease execution budget",
                     True,
                 ),
+                count_attempt=job.attempt_count == claimed_attempts,
             )
         except SymbolizationFailure as error:
-            label = await _record_failure(factory, settings, claim_owner, job, error)
+            label = await _record_failure(
+                factory,
+                settings,
+                claim_owner,
+                job,
+                error,
+                count_attempt=job.attempt_count == claimed_attempts,
+            )
         except Exception:
             logger.exception("symbolizer_job_failed", job_id=job.id, job_type=job.job_type)
             label = await _record_failure(
@@ -91,6 +100,7 @@ async def symbolize_once(owner: str) -> int:
                     "The symbolization job failed internally",
                     True,
                 ),
+                count_attempt=job.attempt_count == claimed_attempts,
             )
         if label is not None:
             # Count only committed transitions; stale/expired results are never successes.
@@ -122,7 +132,11 @@ async def _process_claim(
             artifact = await resolve_artifact(session, job)
         if artifact is None:
             changed = await mark_symbols_missing(
-                session, owner, job.id, "No exact symbol artifact is registered"
+                session,
+                owner,
+                job.id,
+                "No exact symbol artifact is registered",
+                created_at=job.created_at,
             )
             await session.commit()
             return "symbols_missing" if changed else None
@@ -173,6 +187,8 @@ async def _record_failure(
     owner: str,
     job: SymbolizationJob,
     error: SymbolizationFailure,
+    *,
+    count_attempt: bool = False,
 ) -> str | None:
     """Record a bounded failure without changing state or metrics after losing the lease."""
     async with factory() as session:
@@ -184,6 +200,7 @@ async def _record_failure(
             settings.symbolizer_max_attempts,
             error.code,
             error.message,
+            count_attempt=count_attempt,
         )
         await session.commit()
     if not changed:

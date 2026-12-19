@@ -375,7 +375,25 @@ async def test_lease_deadline_also_bounds_artifact_resolution(
         job = await session.scalar(select(SymbolizationJob))
         assert job is not None and job.status == SYMBOL_STATUS_PENDING
         assert job.last_error_code == "symbolizer_lease_budget_exhausted"
-        assert job.attempt_count == 0
+        # No tool ran, but the pre-tool failure still spends one unit of the retry budget.
+        assert job.attempt_count == 1
+
+    # A resolution that keeps stalling must terminate instead of being re-claimed forever.
+    settings.symbolizer_max_attempts = 2
+    async with factory() as session:
+        await session.execute(
+            update(SymbolizationJob).values(
+                next_attempt_at=datetime.now(UTC) - timedelta(seconds=1)
+            )
+        )
+        await session.commit()
+    assert await symbolize_once("owner") == 1
+    async with factory() as session:
+        job = await session.scalar(select(SymbolizationJob))
+        inbox = await session.scalar(select(InboxEvent))
+        assert job is not None and job.status == SYMBOL_STATUS_FAILED
+        assert job.last_error_code == "symbolizer_lease_budget_exhausted"
+        assert inbox is not None and inbox.status == INBOX_STATUS_PENDING
 
 
 @pytest.mark.parametrize("partial", [True, False])

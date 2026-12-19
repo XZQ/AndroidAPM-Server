@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, or_, select, tuple_, update
@@ -36,11 +36,16 @@ from androidapm_server.db.leases import lease_claim_time, lease_write_time
 from androidapm_server.db.models import InboxEvent, SymbolArtifact, SymbolizationJob, utc_now
 from androidapm_server.domain import ApmEvent, IdentityQuality, IngestMetadata
 from androidapm_server.symbolization import native_frames_for_job
+from androidapm_server.timeutil import as_utc
 
 JAVA_CRASH_NAMES = frozenset({"java_crash"})
 NATIVE_CRASH_NAMES = frozenset({"native_crash", "tombstone_crash"})
 MAX_SYMBOL_BACKOFF_SECONDS = 300
 SYMBOL_ARTIFACT_RECHECK_SECONDS = 60
+SYMBOL_ARTIFACT_RECHECK_ESCALATION_SECONDS = 3_600
+SYMBOL_ARTIFACT_RECHECK_MAX_SECONDS = 3_600
+SYMBOL_ARTIFACT_RECHECK_MAX_ESCALATIONS = 16
+REQUEUE_WAKE_PAGE_SIZE = 500
 
 
 async def enqueue_symbolization_jobs(
@@ -295,9 +300,25 @@ async def mark_symbols_missing(
     job_id: int,
     error_message: str,
     now: datetime | None = None,
+    *,
+    created_at: datetime | None = None,
 ) -> bool:
-    """Park an owned job until the exact artifact is uploaded; keep raw export waiting."""
+    """Park an owned job until the exact artifact is uploaded; keep raw export waiting.
+
+    Uploads wake matching jobs immediately, so the periodic recheck is only a safety
+    net: it starts at ``SYMBOL_ARTIFACT_RECHECK_SECONDS`` and doubles every hour a job
+    has been parked, up to ``SYMBOL_ARTIFACT_RECHECK_MAX_SECONDS``.
+    """
     observed = lease_write_time(session, now)
+    parked_for = (now or datetime.now(UTC)) - as_utc(created_at) if created_at else timedelta(0)
+    escalation = min(
+        int(max(0.0, parked_for.total_seconds()) // SYMBOL_ARTIFACT_RECHECK_ESCALATION_SECONDS),
+        SYMBOL_ARTIFACT_RECHECK_MAX_ESCALATIONS,
+    )
+    delay = min(
+        SYMBOL_ARTIFACT_RECHECK_MAX_SECONDS,
+        SYMBOL_ARTIFACT_RECHECK_SECONDS * 2**escalation,
+    )
     result = await session.execute(
         update(SymbolizationJob)
         .where(
@@ -308,7 +329,7 @@ async def mark_symbols_missing(
         )
         .values(
             status=SYMBOL_STATUS_SYMBOLS_MISSING,
-            next_attempt_at=observed + timedelta(seconds=SYMBOL_ARTIFACT_RECHECK_SECONDS),
+            next_attempt_at=observed + timedelta(seconds=delay),
             lease_owner=None,
             lease_expires_at=None,
             last_error_code="symbols_missing",
@@ -385,11 +406,22 @@ async def mark_symbolization_failed(
     error_code: str,
     error_message: str,
     now: datetime | None = None,
+    *,
+    count_attempt: bool = False,
 ) -> bool:
-    """Retry an owned tool failure or finalize it and release raw crash export."""
+    """Retry an owned tool failure or finalize it and release raw crash export.
+
+    ``count_attempt`` charges failures that happened before a tool attempt started
+    (artifact resolution, lease budget) against the same budget, so a job whose
+    pre-tool work keeps failing cannot be re-claimed forever ahead of newer work. The
+    charge is only stored when a retry is actually scheduled; terminal failures keep
+    the number of tool attempts that really ran.
+    """
     observed = lease_write_time(session, now)
-    should_retry = retryable and job.attempt_count < max_attempts
-    delay = min(2 ** min(job.attempt_count, 8), MAX_SYMBOL_BACKOFF_SECONDS)
+    budget = job.attempt_count + int(count_attempt)
+    should_retry = retryable and budget < max_attempts
+    stored_attempts = budget if should_retry else job.attempt_count
+    delay = min(2 ** min(budget, 8), MAX_SYMBOL_BACKOFF_SECONDS)
     result = await session.execute(
         update(SymbolizationJob)
         .where(
@@ -400,6 +432,7 @@ async def mark_symbolization_failed(
         )
         .values(
             status=SYMBOL_STATUS_PENDING if should_retry else SYMBOL_STATUS_FAILED,
+            attempt_count=stored_attempts,
             next_attempt_at=observed + timedelta(seconds=delay),
             lease_owner=None,
             lease_expires_at=None,
@@ -410,6 +443,7 @@ async def mark_symbolization_failed(
     )
     if not result.rowcount:  # type: ignore[attr-defined]
         return False
+    job.attempt_count = stored_attempts
     if not should_retry:
         await _release_inbox(session, job.inbox_event_id)
     return True
@@ -422,37 +456,47 @@ async def requeue_matching_missing_jobs(session: AsyncSession, identity: Artifac
         if identity.artifact_type == ARTIFACT_TYPE_JAVA_MAPPING
         else SYMBOL_JOB_NATIVE
     )
-    jobs = list(
-        (
-            await session.scalars(
-                select(SymbolizationJob)
-                .join(InboxEvent, InboxEvent.id == SymbolizationJob.inbox_event_id)
-                .options(selectinload(SymbolizationJob.inbox_event))
-                .where(
-                    SymbolizationJob.status == SYMBOL_STATUS_SYMBOLS_MISSING,
-                    SymbolizationJob.job_type == job_type,
-                    SymbolizationJob.tenant_id == identity.tenant_id,
-                    InboxEvent.app_id == identity.app_id,
-                    InboxEvent.version_code == identity.version_code,
-                    InboxEvent.app_build == identity.app_build,
-                    InboxEvent.variant == identity.variant,
+    matched_ids: list[int] = []
+    cursor = 0
+    # Page through the parked set: an upload must not load every missing job and its
+    # inbox row into memory at once.
+    while True:
+        jobs = list(
+            (
+                await session.scalars(
+                    select(SymbolizationJob)
+                    .join(InboxEvent, InboxEvent.id == SymbolizationJob.inbox_event_id)
+                    .options(selectinload(SymbolizationJob.inbox_event))
+                    .where(
+                        SymbolizationJob.status == SYMBOL_STATUS_SYMBOLS_MISSING,
+                        SymbolizationJob.job_type == job_type,
+                        SymbolizationJob.tenant_id == identity.tenant_id,
+                        InboxEvent.app_id == identity.app_id,
+                        InboxEvent.version_code == identity.version_code,
+                        InboxEvent.app_build == identity.app_build,
+                        InboxEvent.variant == identity.variant,
+                        SymbolizationJob.id > cursor,
+                    )
+                    .order_by(SymbolizationJob.id)
+                    .limit(REQUEUE_WAKE_PAGE_SIZE)
+                )
+            ).all()
+        )
+        for job in jobs:
+            matches = (
+                artifact_identity_for_job(job) == identity
+                if job_type == SYMBOL_JOB_JAVA
+                else any(
+                    frame.get("abi") == identity.abi
+                    and str(frame.get("module_build_id", "")).lower() == identity.build_id
+                    for frame in job.inbox_event.native_identity_json
                 )
             )
-        ).all()
-    )
-    matched_ids: list[int] = []
-    for job in jobs:
-        matches = (
-            artifact_identity_for_job(job) == identity
-            if job_type == SYMBOL_JOB_JAVA
-            else any(
-                frame.get("abi") == identity.abi
-                and str(frame.get("module_build_id", "")).lower() == identity.build_id
-                for frame in job.inbox_event.native_identity_json
-            )
-        )
-        if matches:
-            matched_ids.append(job.id)
+            if matches:
+                matched_ids.append(job.id)
+        if len(jobs) < REQUEUE_WAKE_PAGE_SIZE:
+            break
+        cursor = jobs[-1].id
     if not matched_ids:
         return 0
     now = utc_now()

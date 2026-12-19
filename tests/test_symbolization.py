@@ -53,9 +53,11 @@ from androidapm_server.query_auth import QueryPrincipal
 from androidapm_server.symbolization import (
     MAX_TOOL_OUTPUT_BYTES,
     SymbolizationFailure,
+    _nonzero_exit_failure,
     _run_tool,
     symbolize_job,
 )
+from androidapm_server.timeutil import as_utc
 
 TEST_KEY_RING = InstallationHmacKeyRing.parse(
     '{"v1":"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="}',
@@ -622,3 +624,50 @@ async def test_tool_pipes_progress_when_output_precedes_large_input_read() -> No
     )
     output = await _run_tool([sys.executable, "-c", script], b"z" * (2 * MAX_TOOL_OUTPUT_BYTES), 10)
     assert output == "x" * 262144 + str(2 * MAX_TOOL_OUTPUT_BYTES)
+
+
+@pytest.mark.asyncio
+async def test_signal_killed_tool_is_retryable_but_rejected_input_stays_terminal() -> None:
+    """An OOM-killed tool never judged the stack; a plain non-zero exit did."""
+    killed = _nonzero_exit_failure(-9, b"")
+    assert (killed.code, killed.retryable) == ("tool_crashed", True)
+    rejected = _nonzero_exit_failure(2, b"bad mapping")
+    assert (rejected.code, rejected.retryable) == ("tool_rejected_input", False)
+    assert "bad mapping" in rejected.message
+    with pytest.raises(SymbolizationFailure) as caught:
+        await _run_tool([sys.executable, "-c", "import sys; sys.exit(3)"], b"", 10)
+    assert (caught.value.code, caught.value.retryable) == ("tool_rejected_input", False)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signal exit codes are negative")
+@pytest.mark.asyncio
+async def test_tool_killed_by_sigkill_is_classified_as_a_crash() -> None:
+    script = "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+    with pytest.raises(SymbolizationFailure) as caught:
+        await _run_tool([sys.executable, "-c", script], b"", 10)
+    assert (caught.value.code, caught.value.retryable) == ("tool_crashed", True)
+
+
+@pytest.mark.asyncio
+async def test_missing_artifact_recheck_backs_off_with_the_parked_age(
+    factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Uploads wake jobs immediately; the safety-net recheck must not poll at 60 s forever."""
+    event = crash_event("aged")
+    async with factory() as session:
+        await insert_batch(session, metadata(), [event], TEST_KEY_RING)
+        await enqueue_symbolization_jobs(session, metadata(), [event])
+        await session.commit()
+    async with factory() as session:
+        jobs = await claim_symbolization_batch(session, "owner-a", 1, 60, datetime.now(UTC))
+        await session.commit()
+    now = datetime.now(UTC).replace(microsecond=0)
+    async with factory() as session:
+        assert await mark_symbols_missing(
+            session, "owner-a", jobs[0].id, "missing", now, created_at=now - timedelta(hours=3)
+        )
+        await session.commit()
+        parked = await session.scalar(select(SymbolizationJob))
+        assert parked is not None
+        # 60 s doubled for every parked hour: three hours -> 480 s.
+        assert (as_utc(parked.next_attempt_at) - now).total_seconds() == 480

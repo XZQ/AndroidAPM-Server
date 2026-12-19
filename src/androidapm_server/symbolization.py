@@ -365,11 +365,9 @@ async def _run_tool(args: list[str], standard_input: bytes, timeout_seconds: flo
             ) from error
         raise
     stdout, stderr = stdout_task.result(), stderr_task.result()
-    if process.returncode != 0:
-        message = stderr.decode("utf-8", errors="replace").strip()[:512]
-        raise SymbolizationFailure(
-            "tool_rejected_input", message or "The symbolization tool rejected the input", False
-        )
+    returncode = process.returncode
+    if returncode:
+        raise _nonzero_exit_failure(returncode, stderr)
     try:
         output = stdout.decode("utf-8", errors="strict").strip()
     except UnicodeDecodeError as error:
@@ -381,6 +379,23 @@ async def _run_tool(args: list[str], standard_input: bytes, timeout_seconds: flo
             "empty_tool_output", "The symbolization tool returned no frames", False
         )
     return output
+
+
+def _nonzero_exit_failure(returncode: int, stderr: bytes) -> SymbolizationFailure:
+    """Separate a signal-killed tool from a documented rejection of the input.
+
+    A negative return code means the child died from a signal (for example an OOM
+    kill). The input was never judged, so the job may retry; a plain non-zero exit is
+    the tool rejecting the stack and stays terminal.
+    """
+    if returncode < 0:
+        return SymbolizationFailure(
+            "tool_crashed", "The symbolization tool was terminated by a signal", True
+        )
+    message = stderr.decode("utf-8", errors="replace").strip()[:512]
+    return SymbolizationFailure(
+        "tool_rejected_input", message or "The symbolization tool rejected the input", False
+    )
 
 
 async def _read_tool_stream(stream: asyncio.StreamReader) -> bytes:
