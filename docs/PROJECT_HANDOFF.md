@@ -8,7 +8,7 @@
 
 **方法与校验**：改写只动提交说明的首字母。逐提交先按原 tree/parent/author/committer/说明原样重建并复现原对象号（证明重建管线字节级精确），再重建新对象；随后逐对校验 59 个提交的 tree、author、committer 行（含时间戳）完全相同，说明差异仅首字母。改写前 `main`（`7f6fcf2`）与其对应新提交 `61cf612` 的树对象同为 `f8b12393f5d59346b5235ab78f3de694c3e47fff`，`git diff` 为空；`Initial commit` 的 GitHub 签名提交 `ccb7cbd` 不在改写范围内。
 
-**旧提交号的含义（阅读本文档与 `docs/*.md` 必读）**：2026-12-20 之前各条目中的提交号均指**改写前**的提交，其代码内容与新历史中的对应提交逐字节相同，按下表换算。旧号在新克隆中不存在；GitHub 上旧号仅在 `backup/wip-leftover-20261122` 被删除前仍可达 `027f5c4` 及更早的提交，2026-11-22 之后的旧号远端不可达。远端 CI 运行记录（如 #49、#52）挂在旧号上。
+**旧提交号的含义（阅读本文档与 `docs/*.md` 必读）**：2026-12-20 之前各条目中的提交号均指**改写前**的提交，其代码内容与新历史中的对应提交逐字节相同，按下表换算。旧号在新克隆中不存在；`backup/wip-leftover-20261122`（曾使 `027f5c4` 及更早的旧号在 GitHub 可达）已于 2026-12-20 删除，旧号在远端均不可达。远端 CI 运行记录（如 #49、#52）挂在旧号上。
 
 **首尔线上产物不改名，运维继续使用旧号**：`current -> releases/9950f07-src`、`releases/b148f02-src`、`releases/94abea0-src`、镜像 `androidapm-server:release-9950f07` / `rollback-before-*` 与镜像内 OCI revision `9950f074…`、公网容器 `androidapm-public-trial-gateway-before-9950f07`、前端卷 `androidapm-web-dist-9950f07`、备份 `androidapm-pre-9950f07-20261220T021043Z.dump` 都是服务器上按旧号命名的真实对象，回滚与核对时**不要**换算成新号。今后部署从新 HEAD 克隆，自然使用新号。线上运行的代码未变（仍是 `9950f07` 的内容，新历史对应 `82fb9c5`）。
 
