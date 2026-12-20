@@ -1,6 +1,16 @@
 # AndroidAPM-Server 项目交接
 
-> 当前基线：2026-12-19，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+> 当前基线：2026-12-20，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+
+## 2026-12-20 首尔 staging 发布（9950f07）
+
+`main` 自 `b148f02` 前进两个提交：`4536795 refactor: one source of truth for incident event identities; treat naive credential expiry as UTC` 与 `9950f07 docs: record the 2026-12-19 field contracts, symbolizer budget rules and alert semantics`；远端 **CI #52**（run 50511294433）整体 **success**（3m 1s）。**无新迁移**，alembic head 仍 `20261219_0012`；前端产物未变（`index-ngWq4uZw.js` / `index-CqKx-Hi7.css`），配置面无变化。代码把事故事件身份集中到 `constants.py`（命名 `(module, name)` 身份与 `LIVE_INCIDENT_EVENTS` / `CRASH_SESSION_FAILURE_EVENTS` 等 frozenset），`query.py`/`alerts.py`/`normalization.py`/`symbolization.py` 改用单一来源；`web_auth.py` 把无时区的凭据过期时间按 UTC 处理。
+
+**发布记录（2026-12-20 02:11 UTC，按 `.local/AndroidAPM-Server-首尔部署交接.md` 流程；分阶段脚本与输出在 `.local/deploy/10..14`）**：只读回收 → 克隆 `9950f07` 并继承已修正的 `compose.seoul.yaml` → compose `config --quiet` 与两处有效配置门禁通过 → 构建 `androidapm-server:release-9950f07`（OCI revision `9950f074…`，镜像 `1661f6df3a9a`）+ runtime imports → 18081 隔离冒烟（ready/live/首页与资源 200、`/docs`/`/openapi.json` 404、`/v1/alerts` 401）→ 回滚点 `androidapm-server:rollback-before-9950f07` 与旧公网容器改名保留 → `pg_dump` 备份 `androidapm-pre-9950f07-20261220T021043Z.dump`（5,223,150 字节，SHA-256 `1ccb5105…`，已拉回本机 `.local/backups/`）→ **无迁移**（head 与三个 0012 索引实测一致，未跑 `compose run --build migrate`）→ active tag 指向带 revision 的候选镜像 → compose 三服务与公网网关切换 → 41 项验收通过 → `current` 原子切换至 `releases/9950f07-src`。部署配置零变更；PostgreSQL/Caddy 未动；staging、导出/符号化/Metrics/Traces 关闭不变。验收细节见 `docs/13-云端运行环境.md` 第 0 节。
+
+**回滚点**：`androidapm-server:rollback-before-9950f07`（= `5ae6ef8a75a1`）、`androidapm-public-trial-gateway-before-9950f07`（停止保留）、旧前端卷 `androidapm-web-dist-b148f02`、旧目录 `releases/b148f02-src`。应用回滚无需降级数据库。
+
+**待办**：沿用上轮外部项（真机 E2E 回归、OTLP 导出验收、主机安全事件、PITR）；`check_production_config.py` 直接跑 `trials/gateway.env` 仍会因 `POSTGRES_PASSWORD`（在 `shared/.env.seoul`）与 `APM_DOMAIN`（Caddy IP 站点，未入 env）未在该文件而返回 1，需按合成的有效配置校验，属 env 纳管缺口而非运行时阻断。
 
 ## 2026-12-19 全仓审计第二轮 + 宿主接线特性收口（本地已验证，未推送、未部署）
 

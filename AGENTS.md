@@ -54,6 +54,8 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 
 2026-12-19 现状（覆盖上文）：迁移 head `20261219_0012`（十二版，回填终态 `finalized_at` 并补保留/告警/审计清理索引）；服务端 Normalization v4 / **246 数值字段 / 67 事件 / 35 固定类别**（新增 `core/host_integration` 与 `sdk_health` 采集能力布尔）；宿主接线覆盖在 SQL 侧按接线点×状态归约，分母与会话率同为窗口内有效 `session_start` 的会话；告警指标只统计 occurrence-bound 事件，停用规则会显式关闭其实例；符号化工具启动前的可重试失败计入重试预算。本轮代码提交 `485015b` 已推送，远端 CI #49 **success**（含 PostgreSQL 集成与迁移 `20261219_0012`）；**2026-12-19 已部署至首尔**（`b148f02`，迁移 head `20261219_0012`；回滚点、发布前备份与唯一配置变更见 `docs/13-云端运行环境.md` 第 0 节）。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2026-12-19 条目为准。
 
+2026-12-20 现状（覆盖上文）：唯一分支 `main` HEAD `9950f07`（代码提交 `4536795`：事故事件身份集中到 `constants.py` 单一来源、`web_auth.py` 无时区凭据过期按 UTC），远端 CI #52 **success**；**已部署至首尔 staging**（`9950f07`，`current -> releases/9950f07-src`）。**无新迁移**，head 仍 `20261219_0012`；部署配置零变更，发布前备份 `androidapm-pre-9950f07-20261220T021043Z.dump`、回滚点 `rollback-before-9950f07` / `...-before-9950f07` 旧公网容器均保留，41 项验收全绿。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2026-12-20 条目与 `docs/13-云端运行环境.md` 第 0 节为准。
+
 ## Non-negotiable invariants
 
 - A `2xx` ingest response means the complete batch was durably committed to the inbox.
