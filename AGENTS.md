@@ -56,6 +56,8 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 
 2026-12-20 现状（覆盖上文）：唯一分支 `main` HEAD `9950f07`（代码提交 `4536795`：事故事件身份集中到 `constants.py` 单一来源、`web_auth.py` 无时区凭据过期按 UTC），远端 CI #52 **success**；**已部署至首尔 staging**（`9950f07`，`current -> releases/9950f07-src`）。**无新迁移**，head 仍 `20261219_0012`；部署配置零变更，发布前备份 `androidapm-pre-9950f07-20261220T021043Z.dump`、回滚点 `rollback-before-9950f07` / `...-before-9950f07` 旧公网容器均保留，41 项验收全绿。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2026-12-20 条目与 `docs/13-云端运行环境.md` 第 0 节为准。
 
+2026-12-20 提交说明规范化（历史改写，覆盖对提交号的解读）：`main` 当日改写，仅把 2026-09-12 起 42 个提交的类型前缀改为首字母大写（`Fix:`/`Feat:`/`Docs:`/`Chore:`…），代码树逐提交不变；`8064318`（2026-09-07）之后 43 个提交的对象号全部变化（如 `9950f07`→`82fb9c5`、`4536795`→`a974dfe`、`b148f02`→`fd48425`、`94abea0`→`d3c37a9`）。**上文各日期条目、`docs/*.md` 与提交说明正文里的旧提交号均指改写前的提交**，完整对照表与影响见 `docs/PROJECT_HANDOFF.md` 的 2026-12-20「提交说明规范化」条目；首尔线上产物仍按旧号命名（`releases/9950f07-src` 等），运维核对时不要换算。线上版本未变：仍是 `9950f07` 的内容（新历史对应 `82fb9c5`），其后只有文档提交。
+
 ## Non-negotiable invariants
 
 - A `2xx` ingest response means the complete batch was durably committed to the inbox.
@@ -90,6 +92,7 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 - Migrations are append-only after publication. Never edit an applied production migration.
 - Keep protocol parsing independent from persistence and OTLP mapping so each layer is fuzzable and replaceable.
 - Preserve unknown event fields in the raw payload for forward compatibility, while emitting only allow-listed indexed attributes.
+- Write commit subjects in English as `Type: Subject` with a capitalized type prefix (`Fix:`, `Feat:`, `Docs:`, `Chore:`, `Test:`, `Refactor:`, `Perf:`), never lowercase `fix:`/`docs:`. Do not rewrite published history to fix wording again: the 2026-12-20 normalization already changed 43 commit ids.
 
 ## Documentation policy
 

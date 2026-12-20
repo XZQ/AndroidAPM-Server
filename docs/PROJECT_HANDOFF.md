@@ -2,6 +2,66 @@
 
 > 当前基线：2026-12-20，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
 
+## 2026-12-20 提交说明规范化（历史改写：仅提交说明，代码树不变，线上不受影响）
+
+**范围**：`main` 上自 2026-09-12 起的 42 个提交说明，类型前缀由小写（`fix:`/`docs:`/`feat:`/`chore:`/`test:`/`refactor:`/`perf:`）改为首字母大写（`Fix:`/`Docs:`/`Feat:`/`Chore:`/`Test:`/`Refactor:`/`Perf:`），与 2026-09-07 及更早的 17 个提交一致；今后规范见 `AGENTS.md`「Engineering rules」。**哈希变化**：`8064318`（2026-09-07）之后的 43 个提交对象号全部变化——42 个改了说明，`da3245f` 说明未变、仅因祖先换号；最早 16 个提交（至 `8064318`）不变。提交说明正文里引用的提交号（如 `Docs: record 485015b remote CI success`）保持原样，指改写前的提交。
+
+**方法与校验**：改写只动提交说明的首字母。逐提交先按原 tree/parent/author/committer/说明原样重建并复现原对象号（证明重建管线字节级精确），再重建新对象；随后逐对校验 59 个提交的 tree、author、committer 行（含时间戳）完全相同，说明差异仅首字母。改写前 `main`（`7f6fcf2`）与其对应新提交 `61cf612` 的树对象同为 `f8b12393f5d59346b5235ab78f3de694c3e47fff`，`git diff` 为空；`Initial commit` 的 GitHub 签名提交 `ccb7cbd` 不在改写范围内。
+
+**旧提交号的含义（阅读本文档与 `docs/*.md` 必读）**：2026-12-20 之前各条目中的提交号均指**改写前**的提交，其代码内容与新历史中的对应提交逐字节相同，按下表换算。旧号在新克隆中不存在；GitHub 上旧号仅在 `backup/wip-leftover-20261122` 被删除前仍可达 `027f5c4` 及更早的提交，2026-11-22 之后的旧号远端不可达。远端 CI 运行记录（如 #49、#52）挂在旧号上。
+
+**首尔线上产物不改名，运维继续使用旧号**：`current -> releases/9950f07-src`、`releases/b148f02-src`、`releases/94abea0-src`、镜像 `androidapm-server:release-9950f07` / `rollback-before-*` 与镜像内 OCI revision `9950f074…`、公网容器 `androidapm-public-trial-gateway-before-9950f07`、前端卷 `androidapm-web-dist-9950f07`、备份 `androidapm-pre-9950f07-20261220T021043Z.dump` 都是服务器上按旧号命名的真实对象，回滚与核对时**不要**换算成新号。今后部署从新 HEAD 克隆，自然使用新号。线上运行的代码未变（仍是 `9950f07` 的内容，新历史对应 `82fb9c5`）。
+
+**新旧对照**（旧号 → 新号，新说明）：
+
+| 旧号 | 新号 | 新说明 |
+| --- | --- | --- |
+| `d09cd99` | `6444c7b` | Fix: prevent raw telemetry in exception logs |
+| `a5ccabe` | `59caba6` | Fix: preserve missing trends and release quality gates |
+| `0d2773e` | `367bdf5` | Fix: align release identity storage with the SDK protocol |
+| `be55e35` | `1c1ff7c` | Fix: group Issues by completed symbol fingerprints |
+| `3d7240b` | `7394b74` | Fix: accept qualified and generated R8 mapping names |
+| `4fdb1c4` | `3e900a9` | Fix: symbolize Native frames with each exact module artifact |
+| `f3e0cad` | `1e28999` | Fix: bound symbol tool output while streaming |
+| `24f5b8b` | `79c6765` | Fix: preserve evidence availability after raw retention |
+| `da3245f` | `9819760` | Fix: complete product console and harden telemetry delivery（说明未变） |
+| `a0d75e1` | `4a33f67` | Fix: align docs with live deployment and harden release gates |
+| `13584b4` | `d104c06` | Docs: sync architecture and deployment docs with runtime hardening |
+| `3fea9ee` | `220aed1` | Docs: restructure README as a standard engineering entry point |
+| `b76c484` | `b07ef83` | Fix: re-verify review findings, retract unverified claims, harden release gates |
+| `6e25660` | `18ec34b` | Docs: make README evergreen and lighten its layout |
+| `cbe4606` | `33b33ab` | Fix: deep-review hardening across ingest, export, alerts, audits and console |
+| `c0a416e` | `ea0705f` | Chore: full-project sweep — dead code, preview fixtures, asset and doc drift |
+| `2e111f0` | `774d8a1` | Fix: resolve confirmed deferred-review findings (dead code, IPv6, schema defaults, alert retention, capacity index) |
+| `aac2199` | `69a99a0` | Fix: contain invalid notification channel config to one outbox row; forward alert retention setting |
+| `0248cb2` | `c39fc83` | Docs: record 2026-11-21 production release of aac2199 to Seoul |
+| `d1cde11` | `48ec505` | Feat: register network statusCode as integer observation contracts (243->246) |
+| `027f5c4` | `16544a7` | Docs: record cross-repo audit, off-host backup restore drill, client strict V3 opt-in and second release |
+| `8a328ad` | `7e45021` | Feat: discover real release versions and persist console filters |
+| `b5418d4` | `990552d` | Fix: promote artifacts through Windows extended-length paths |
+| `94abea0` | `d3c37a9` | Fix: full-repo audit remediation, migration 0011, and web/ops hardening |
+| `ad3927b` | `c7090c0` | Docs: record 2026-11-29 Seoul 94abea0 verification and real-device V3 E2E |
+| `447bdc3` | `d7da456` | Feat: audited dead-letter requeue, fair alert retention, UTC labels, pinned CI actions |
+| `56173cc` | `8dd700a` | Docs: record 447bdc3 remote CI success incl. PostgreSQL integration coverage |
+| `328356f` | `f2d5996` | Fix: full-repo audit round — CLI requeue, staging checks, audit retention, dedup, doc drift |
+| `d837bb4` | `a85b317` | Docs: record 328356f remote CI success incl. PostgreSQL integration and compose overlay |
+| `87b84b6` | `5a22f7e` | Fix: pre-deploy gate only requires an HTTPS OTLP endpoint while export is enabled |
+| `25f1437` | `a198c59` | Test: export switch defaults to on, so the unset case needs no deletion |
+| `c392821` | `cabc88f` | Feat: host integration snapshots, capture-capability session gates, and trace-linked events |
+| `19d45da` | `a5e7012` | Fix: align the admin CLI with the Web publish path and strengthen audit drift checks |
+| `c74a4b3` | `1a32dfe` | Fix: alert metrics count only occurrence-bound events and disabling a rule closes its episode |
+| `5dd5e6b` | `02c91eb` | Fix: bound symbolizer pre-tool retries, retry signal-killed tools, and back off parked rechecks |
+| `c8db060` | `6cf7049` | Perf: index-friendly retention prune and explicit symbolization relationship loading |
+| `0d2d8e0` | `2fc0707` | Fix: hide interactive docs on every external environment and tighten audit/state consistency |
+| `485015b` | `d5cc3d7` | Chore: remove stale local caches and record the 2026-12-19 audit round |
+| `b148f02` | `fd48425` | Docs: record 485015b remote CI success incl. PostgreSQL integration and migration 0012 |
+| `b136810` | `a8e591e` | Docs: record the 2026-12-19 Seoul deployment of b148f02 incl. migration 0012 |
+| `4536795` | `a974dfe` | Refactor: one source of truth for incident event identities; treat naive credential expiry as UTC |
+| `9950f07` | `82fb9c5` | Docs: record the 2026-12-19 field contracts, symbolizer budget rules and alert semantics |
+| `7f6fcf2` | `61cf612` | Docs: record the 2026-12-20 Seoul deployment of 9950f07 (no migration) |
+
+**保留与恢复**：改写前的 `main` 保存在本地分支 `backup/main-before-subject-rewrite-20261220`（指向 `7f6fcf2`，未推送）。如需恢复旧历史：`git push --force-with-lease origin backup/main-before-subject-rewrite-20261220:main`，再 `git reset --hard backup/main-before-subject-rewrite-20261220`（会丢弃其后的新提交）。
+
 ## 2026-12-20 首尔 staging 发布（9950f07）
 
 `main` 自 `b148f02` 前进两个提交：`4536795 refactor: one source of truth for incident event identities; treat naive credential expiry as UTC` 与 `9950f07 docs: record the 2026-12-19 field contracts, symbolizer budget rules and alert semantics`；远端 **CI #52**（run 50511294433）整体 **success**（3m 1s）。**无新迁移**，alembic head 仍 `20261219_0012`；前端产物未变（`index-ngWq4uZw.js` / `index-CqKx-Hi7.css`），配置面无变化。代码把事故事件身份集中到 `constants.py`（命名 `(module, name)` 身份与 `LIVE_INCIDENT_EVENTS` / `CRASH_SESSION_FAILURE_EVENTS` 等 frozenset），`query.py`/`alerts.py`/`normalization.py`/`symbolization.py` 改用单一来源；`web_auth.py` 把无时区的凭据过期时间按 UTC 处理。
