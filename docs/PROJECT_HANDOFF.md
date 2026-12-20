@@ -60,6 +60,8 @@
 | `9950f07` | `82fb9c5` | Docs: record the 2026-12-19 field contracts, symbolizer budget rules and alert semantics |
 | `7f6fcf2` | `61cf612` | Docs: record the 2026-12-20 Seoul deployment of 9950f07 (no migration) |
 
+**推送与远端核验（2026-12-20 08:41 UTC）**：以 `--force-with-lease`（期望远端仍为 `7f6fcf2`）强推 `main`，`7f6fcf2...9040b58 (forced update)`；推送后 HEAD、`origin/main` 与 `git ls-remote` 均为 `9040b58`（= `61cf612` 加本条首个文档提交），远端 `main` 上无小写标题。远端 **CI #54**（run 50603185641，push 事件，`verify` job）**success**，用时 2m 38s：Web 验证、静态检查、PostgreSQL 迁移、测试与覆盖率、容器资产校验全部通过。本机门禁同步通过（Ruff、mypy 66 files、pytest 657 passed / 2 skipped、verify_docs 16 documents、check_secrets、前端 lint / typecheck / 37 Vitest / build）；容器构建与 compose `config` 本机无 Docker 未跑，由该 CI 覆盖。GitHub 匿名 API 额度耗尽时，运行状态经 Actions 列表页内嵌数据与提交 checks 页核对。
+
 **保留与恢复**：改写前的 `main` 保存在本地分支 `backup/main-before-subject-rewrite-20261220`（指向 `7f6fcf2`，未推送）。如需恢复旧历史：`git push --force-with-lease origin backup/main-before-subject-rewrite-20261220:main`，再 `git reset --hard backup/main-before-subject-rewrite-20261220`（会丢弃其后的新提交）。
 
 ## 2026-12-20 首尔 staging 发布（9950f07）
