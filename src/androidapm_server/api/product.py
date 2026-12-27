@@ -155,8 +155,8 @@ async def get_performance(
     response: Response,
     session: Session,
     settings: Configuration,
-    new_release: Annotated[str, Query(alias="newRelease", min_length=1, max_length=256)],
-    baseline_release: Annotated[str, Query(alias="baselineRelease", min_length=1, max_length=256)],
+    new_release: Annotated[str, Query(alias="newRelease")],
+    baseline_release: Annotated[str, Query(alias="baselineRelease")],
     from_ms: Annotated[int, Query(alias="fromMs")],
     to_ms: Annotated[int, Query(alias="toMs")],
     metric: str = "launch.cold_start.launchDurationMs",
@@ -530,7 +530,10 @@ async def get_settings_state(
             session,
             select(SymbolizationJob.status, func.count())
             .join(InboxEvent, InboxEvent.id == SymbolizationJob.inbox_event_id)
-            .where(*_scope(InboxEvent, principal))
+            .where(
+                SymbolizationJob.tenant_id == principal.tenant_id,
+                *_scope(InboxEvent, principal),
+            )
             .group_by(SymbolizationJob.status),
         )
     ).all()
@@ -875,7 +878,7 @@ async def list_audit(
                         AuditLog.details_json["environment"].as_string().is_(None),
                     ),
                 )
-                .order_by(AuditLog.id.desc())
+                .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
                 .limit(MANAGEMENT_LIST_LIMIT),
             )
         )

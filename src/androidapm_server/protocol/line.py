@@ -54,7 +54,7 @@ def _decode_line(line: str, event_index: int) -> ApmEvent:
         if not separator or not key:
             raise _invalid_event("Every segment must use key=value", event_index)
         if key in segments:
-            raise _invalid_event(f"Duplicate top-level field: {key}", event_index)
+            raise _invalid_event("Duplicate top-level field is not allowed", event_index)
         segments[key] = value
 
     missing = sorted(REQUIRED_KEYS - segments.keys())
@@ -100,7 +100,7 @@ def _parse_map(value: str, event_index: int) -> dict[str, str]:
         if not separator or not key:
             raise _invalid_event("Map entries must use key=value", event_index)
         if key in parsed:
-            raise _invalid_event(f"Duplicate map key: {key}", event_index)
+            raise _invalid_event("Duplicate map key is not allowed", event_index)
         parsed[key] = item_value
     return parsed
 

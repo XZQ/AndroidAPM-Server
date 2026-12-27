@@ -6,6 +6,8 @@ export interface ConsoleContextValue {
   session: WebSession;
   filters: QueryFilters;
   setFilters: Dispatch<SetStateAction<QueryFilters>>;
+  releasePinned?: boolean;
+  setReleasePinned?: (pinned: boolean) => void;
   dark: boolean;
   setDark: Dispatch<SetStateAction<boolean>>;
   handleFailure: (caught: unknown, fallback: string) => string;

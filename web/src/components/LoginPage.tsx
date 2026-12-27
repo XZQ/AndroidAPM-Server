@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import { ApiFailure, login } from "../api";
 import type { WebSession } from "../types";
@@ -12,6 +12,10 @@ export function LoginPage({ onAuthenticated, initialMessage = null }: LoginPageP
   const [queryKey, setQueryKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(initialMessage);
+
+  useEffect(() => {
+    setError(initialMessage);
+  }, [initialMessage]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

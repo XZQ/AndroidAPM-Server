@@ -30,6 +30,7 @@ SUPPORTED_ABI_BY_MACHINE = {
 }
 SUPPORTED_ABIS = frozenset(SUPPORTED_ABI_BY_MACHINE.values())
 BUILD_ID_PATTERN = re.compile(r"^[0-9a-f]{8,128}$")
+STAGING_WRITE_BUFFER_BYTES = 1 * 1_024 * 1_024
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +109,7 @@ class LocalArtifactStore:
         digest = hashlib.sha256()
         size = 0
         try:
+            buffer = bytearray()
             with os.fdopen(descriptor, "wb") as output:
                 async for chunk in chunks:
                     size += len(chunk)
@@ -116,7 +118,14 @@ class LocalArtifactStore:
                             413, "artifact_too_large", "The symbol artifact is too large"
                         )
                     digest.update(chunk)
-                    await asyncio.to_thread(_write_all, output, chunk)
+                    buffer.extend(chunk)
+                    if len(buffer) >= STAGING_WRITE_BUFFER_BYTES:
+                        flushed = bytes(buffer)
+                        buffer.clear()
+                        await asyncio.to_thread(_write_all, output, flushed)
+                if buffer:
+                    await asyncio.to_thread(_write_all, output, bytes(buffer))
+                    buffer.clear()
                 await asyncio.to_thread(output.flush)
                 await asyncio.to_thread(os.fsync, output.fileno())
             if size == 0:
@@ -174,6 +183,11 @@ async def validate_java_mapping(path: Path) -> None:
 async def inspect_native_elf(path: Path) -> NativeElfIdentity:
     """Extract ABI and GNU build-id and require an unstripped symbol table."""
     return await asyncio.to_thread(_inspect_native_elf_sync, path)
+
+
+def artifact_file_exists(path: Path) -> bool:
+    """Check whether a promoted artifact file exists, supporting Windows long paths."""
+    return os.path.isfile(_win_longpath(path))
 
 
 def _win_longpath(path: Path) -> str:

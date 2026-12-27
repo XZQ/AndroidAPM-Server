@@ -73,14 +73,16 @@ def sign_config(
     """Sign canonical JSON after validating revision, expiry, and rollout bounds."""
     if revision <= 0:
         raise ValueError("revision must be positive")
-    if expires_at <= issued_at:
+    issued_utc = as_utc(issued_at)
+    expires_utc = as_utc(expires_at)
+    if expires_utc <= issued_utc:
         raise ValueError("expires_at must be after issued_at")
     if not 0 <= rollout_basis_points <= ROLLOUT_DENOMINATOR:
         raise ValueError("rollout_basis_points must be between 0 and 10000")
     unsigned = _unsigned_envelope(
         revision,
-        issued_at,
-        expires_at,
+        issued_utc,
+        expires_utc,
         rollout_basis_points,
         payload,
         key_id,
@@ -91,8 +93,8 @@ def sign_config(
     signature = private_key.sign(_canonical_bytes(unsigned))
     return SignedConfig(
         revision,
-        issued_at,
-        expires_at,
+        issued_utc,
+        expires_utc,
         rollout_basis_points,
         payload,
         key_id,

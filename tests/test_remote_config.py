@@ -58,3 +58,23 @@ def test_rejects_invalid_signed_envelope_bounds(revision: int, hours: int, rollo
             {},
             "key",
         )
+
+
+def test_sign_config_accepts_naive_and_aware_timestamps() -> None:
+    private_key, public_key = generate_signing_keypair()
+    issued_naive = datetime(2026, 7, 16, 0, 0, 0)
+    expires_aware = datetime(2026, 7, 16, 1, 0, 0, tzinfo=UTC)
+    signed = sign_config(private_key, 1, issued_naive, expires_aware, 10_000, {}, "key-1")
+    verify_envelope(public_key, signed.envelope())
+
+
+def test_if_none_match_handles_weak_and_comma_separated_etags() -> None:
+    from androidapm_server.api.remote_config import _if_none_match_matches
+
+    etag = '"config-3"'
+    assert _if_none_match_matches('"config-3"', etag)
+    assert _if_none_match_matches('W/"config-3"', etag)
+    assert _if_none_match_matches('"config-1", W/"config-3"', etag)
+    assert _if_none_match_matches("*", etag)
+    assert not _if_none_match_matches('"config-2"', etag)
+    assert not _if_none_match_matches(None, etag)

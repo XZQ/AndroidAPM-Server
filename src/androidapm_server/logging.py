@@ -59,6 +59,8 @@ def configure_logging(level: str) -> None:
     """Configure stdlib and structlog for JSON production output."""
     resolved_level = logging.getLevelNamesMapping().get(level.upper(), logging.INFO)
     logging.basicConfig(stream=sys.stdout, level=resolved_level, format="%(message)s")
+    # Uvicorn attaches root handlers before ASGI lifespan runs, making basicConfig a no-op.
+    logging.getLogger().setLevel(resolved_level)
     # Uvicorn can log a handled 500 again outside the application boundary.
     formatter = SafeExceptionFormatter("%(message)s")
     for logger in (

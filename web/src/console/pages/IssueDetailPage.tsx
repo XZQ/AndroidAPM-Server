@@ -1,5 +1,5 @@
 import { canInvestigate } from "../../permissions";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Layers3 } from "lucide-react";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 
@@ -20,27 +20,39 @@ export function IssueDetailPage() {
   const { fingerprint = "" } = useParams();
   const [detail, setDetail] = useState<IssueDetail | null>(null);
   const [events, setEvents] = useState<EventPage | null>(null);
+  const [eventsError, setEventsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<DistributionKey>("releases");
+  const controllerRef = useRef<AbortController | null>(null);
   const begin = useRequestGuard();
   const load = useCallback(async () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const current = begin();
-    setDetail(null); setEvents(null);
+    setDetail(null); setEvents(null); setEventsError(null);
     setError(null);
+    let issue: IssueDetail;
     try {
-      const issue = await getIssueDetail(fingerprint, filters);
-      if (!current()) return;
-      const page = canInvestigate(session.role)
-        ? await getEvents(filters, issue.fingerprint)
-        : null;
-      if (!current()) return;
-      setDetail(issue);
-      setEvents(page);
+      issue = await getIssueDetail(fingerprint, filters, controller.signal);
     } catch (caught) {
-      if (current()) setError(handleFailure(caught, "Issue 详情查询失败"));
+      if (!controller.signal.aborted && current()) setError(handleFailure(caught, "Issue 详情查询失败"));
+      return;
+    }
+    if (!current() || controller.signal.aborted) return;
+    setDetail(issue);
+    if (!canInvestigate(session.role) || issue.state === "NO_DATA") return;
+    try {
+      const page = await getEvents(filters, issue.fingerprint, undefined, undefined, undefined, controller.signal);
+      if (current()) setEvents(page);
+    } catch (caught) {
+      if (!controller.signal.aborted && current()) setEventsError(handleFailure(caught, "样本事件查询失败"));
     }
   }, [begin, filters, fingerprint, handleFailure, session.role]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { controllerRef.current?.abort(); };
+  }, [load]);
 
   const appPath = `/apps/${encodeURIComponent(session.scope.appId)}`;
   if (detail === null && error === null) return <LoadingPanel label="正在加载 Issue 聚合与证据…" />;
@@ -83,22 +95,36 @@ export function IssueDetailPage() {
             summary={`该 Issue 共 ${detail.eventCount} 个事件，影响 ${detail.affectedInstallationCount ?? "不可计算"} 个安装`}
           />
         </section>
-        <section className="console-panel distribution-panel">
+        <section className="console-panel">
           <div className="distribution-tabs" role="tablist" aria-label="Issue 分布维度">
             {([
               ["releases", "版本"], ["scenes", "场景"], ["deviceModels", "设备型号"], ["androidVersions", "Android 版本"],
             ] as const).map(([key, label]) => (
-              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>{label}</button>
+              <button
+                key={key}
+                id={`issue-tab-${key}`}
+                type="button"
+                role="tab"
+                aria-selected={tab === key}
+                aria-controls="issue-distribution-panel"
+                onClick={() => setTab(key)}
+              >
+                {label}
+              </button>
             ))}
           </div>
-          <DistributionView distribution={distribution} />
+          <div id="issue-distribution-panel" role="tabpanel" aria-labelledby={`issue-tab-${tab}`}>
+            <DistributionView distribution={distribution} />
+          </div>
         </section>
       </div>
 
-      <section className="console-panel issue-events-panel">
+      <section className="console-panel">
         <SectionHeading title={`样本事件 · ${filters.newRelease}`} meta={<span>最多显示当前页 25 条</span>} />
         {!canInvestigate(session.role) ? (
           <EmptyPanel title="需要调查员权限" message="viewer 可以查看 Issue 聚合，但不能枚举安装级事件。" />
+        ) : eventsError !== null ? (
+          <ErrorPanel message={eventsError} onRetry={() => void load()} />
         ) : events === null || events.items.length === 0 ? (
           <EmptyPanel title="当前版本没有可见样本" message="Issue 聚合可能来自时间窗内的其他版本；调整版本比较后重试。" />
         ) : (

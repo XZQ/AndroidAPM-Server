@@ -129,8 +129,6 @@ class InboxEvent(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "event_id", name="uq_inbox_tenant_event"),
         Index("ix_inbox_claim", "status", "next_attempt_at", "lease_expires_at"),
-        Index("ix_inbox_retention", "status", "raw_pruned_at", "finalized_at"),
-        Index("ix_inbox_tenant_received", "tenant_id", "received_at"),
         Index(
             "ix_inbox_query_scope_time",
             "tenant_id",
@@ -138,15 +136,6 @@ class InboxEvent(Base):
             "environment",
             "occurrence_timestamp_ms",
         ),
-        Index(
-            "ix_inbox_query_release",
-            "tenant_id",
-            "app_id",
-            "environment",
-            "app_version",
-            "release_identity_quality",
-        ),
-        Index("ix_inbox_incident_fingerprint", "tenant_id", "incident_fingerprint"),
         Index(
             "ix_inbox_raw_fingerprint_time",
             "tenant_id",

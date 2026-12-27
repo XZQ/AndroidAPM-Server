@@ -30,7 +30,8 @@ export class ApiFailure extends Error {
       : typeof body.detail === "string"
         ? body.detail
         : undefined;
-    super(body.message ?? (detailMessage || `请求失败（HTTP ${status}）`));
+    const rawMessage = typeof body.message === "string" ? body.message.trim() : "";
+    super(rawMessage || detailMessage || `请求失败（HTTP ${status}）`);
     this.name = "ApiFailure";
     this.status = status;
     this.code = body.code ?? (status === 422 && detailMessage ? "validation_error" : "unknown_error");
@@ -57,7 +58,10 @@ export async function logout(): Promise<void> {
   });
 }
 
-export async function getReleaseHealth(filters: QueryFilters): Promise<ReleaseHealth> {
+export async function getReleaseHealth(
+  filters: QueryFilters,
+  signal?: AbortSignal,
+): Promise<ReleaseHealth> {
   return request<ReleaseHealth>(
     `/v1/query/release-health?${queryString({
       newRelease: filters.newRelease,
@@ -65,29 +69,41 @@ export async function getReleaseHealth(filters: QueryFilters): Promise<ReleaseHe
       fromMs: filters.fromMs,
       toMs: filters.toMs,
     })}`,
+    { signal },
   );
 }
 
-export async function getDataQuality(filters: QueryFilters): Promise<DataQuality> {
+export async function getDataQuality(
+  filters: QueryFilters,
+  signal?: AbortSignal,
+): Promise<DataQuality> {
   return request<DataQuality>(
     `/v1/query/data-quality?${queryString({
       releaseVersion: filters.newRelease,
       fromMs: filters.fromMs,
       toMs: filters.toMs,
     })}`,
+    { signal },
   );
 }
 
-export async function getReleases(filters: QueryFilters): Promise<ReleaseList> {
+export async function getReleases(
+  filters: QueryFilters,
+  signal?: AbortSignal,
+): Promise<ReleaseList> {
   return request<ReleaseList>(
     `/v1/query/releases?${queryString({
       fromMs: filters.fromMs,
       toMs: filters.toMs,
     })}`,
+    { signal },
   );
 }
 
-export async function getFingerprints(filters: QueryFilters): Promise<Fingerprints> {
+export async function getFingerprints(
+  filters: QueryFilters,
+  signal?: AbortSignal,
+): Promise<Fingerprints> {
   return request<Fingerprints>(
     `/v1/query/fingerprints?${queryString({
       releaseVersion: filters.newRelease,
@@ -95,18 +111,21 @@ export async function getFingerprints(filters: QueryFilters): Promise<Fingerprin
       toMs: filters.toMs,
       limit: 20,
     })}`,
+    { signal },
   );
 }
 
 export async function getIssueDetail(
   fingerprint: string,
   filters: QueryFilters,
+  signal?: AbortSignal,
 ): Promise<IssueDetail> {
   return request<IssueDetail>(
     `/v1/query/issues/${encodeURIComponent(fingerprint)}?${queryString({
       fromMs: filters.fromMs,
       toMs: filters.toMs,
     })}`,
+    { signal },
   );
 }
 
@@ -116,6 +135,7 @@ export async function getEvents(
   cursor?: string,
   module?: string,
   name?: string,
+  signal?: AbortSignal,
 ): Promise<EventPage> {
   return request<EventPage>(
     `/v1/query/events?${queryString({
@@ -128,11 +148,15 @@ export async function getEvents(
       name,
       limit: 25,
     })}`,
+    { signal },
   );
 }
 
-export async function getEventMetadata(eventId: string): Promise<EventMetadata> {
-  return request<EventMetadata>(`/v1/query/events/${encodeURIComponent(eventId)}`);
+export async function getEventMetadata(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<EventMetadata> {
+  return request<EventMetadata>(`/v1/query/events/${encodeURIComponent(eventId)}`, { signal });
 }
 
 export async function getRawEvent(
@@ -157,9 +181,13 @@ export async function createReleaseDecision(
   });
 }
 
-export async function getReleaseDecisions(releaseVersion: string): Promise<ReleaseDecisionList> {
+export async function getReleaseDecisions(
+  releaseVersion: string,
+  signal?: AbortSignal,
+): Promise<ReleaseDecisionList> {
   return request<ReleaseDecisionList>(
     `/v1/query/release-decisions?${queryString({ releaseVersion, limit: 20 })}`,
+    { signal },
   );
 }
 

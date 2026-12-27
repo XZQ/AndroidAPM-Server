@@ -27,6 +27,10 @@ from androidapm_server.errors import ApiError
 from androidapm_server.identity import InstallationHmacKeyRing
 from androidapm_server.normalization import NormalizationResult, normalize_event
 
+# Keep each multi-row INSERT well below PostgreSQL/asyncpg's 32,767 bind-parameter limit
+# (39 bound parameters per InboxEvent row -> 9,750 params per 250-row chunk).
+INSERT_BATCH_CHUNK_SIZE = 250
+
 
 @dataclass(frozen=True, slots=True)
 class InsertResult:
@@ -114,27 +118,34 @@ async def insert_batch(
             concurrent=False,
         )
 
-    rows = [_to_row(metadata, item) for item in prepared.values()]
+    rows = [
+        _to_row(metadata, item)
+        for event_id, item in prepared.items()
+        if event_id not in existing
+    ]
     dialect = session.bind.dialect.name if session.bind is not None else ""
-    if dialect == "postgresql":
-        statement = (
-            postgresql_insert(InboxEvent)
-            .values(rows)
-            .on_conflict_do_nothing(index_elements=["tenant_id", "event_id"])
-            .returning(InboxEvent.event_id)
-        )
-    elif dialect == "sqlite":
-        statement = (
-            sqlite_insert(InboxEvent)
-            .values(rows)
-            .on_conflict_do_nothing(index_elements=["tenant_id", "event_id"])
-            .returning(InboxEvent.event_id)
-        )
-    else:
+    if dialect not in {"postgresql", "sqlite"}:
         raise RuntimeError(f"Unsupported database dialect: {dialect}")
 
-    inserted_result = await session.execute(statement)
-    inserted_ids = set(inserted_result.scalars().all())
+    inserted_ids: set[str] = set()
+    for offset in range(0, len(rows), INSERT_BATCH_CHUNK_SIZE):
+        chunk = rows[offset : offset + INSERT_BATCH_CHUNK_SIZE]
+        if dialect == "postgresql":
+            statement = (
+                postgresql_insert(InboxEvent)
+                .values(chunk)
+                .on_conflict_do_nothing(index_elements=["tenant_id", "event_id"])
+                .returning(InboxEvent.event_id)
+            )
+        else:
+            statement = (
+                sqlite_insert(InboxEvent)
+                .values(chunk)
+                .on_conflict_do_nothing(index_elements=["tenant_id", "event_id"])
+                .returning(InboxEvent.event_id)
+            )
+        inserted_result = await session.execute(statement)
+        inserted_ids.update(inserted_result.scalars().all())
     inserted = len(inserted_ids)
 
     # A concurrent transaction may win the unique-key race after the initial read. Re-read every

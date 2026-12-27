@@ -6,11 +6,14 @@ import asyncio
 import socket
 import time
 import uuid
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from typing import Any
 
 import structlog
+from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportMetricsServiceRequest
+from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -90,16 +93,15 @@ async def export_once(
     completed_exhausted = 0
     if exhausted:
         async with factory() as session:
-            for event in exhausted:
-                completed_exhausted += await mark_failed(
-                    session,
-                    owner,
-                    [event],
-                    False,
-                    settings.worker_max_attempts,
-                    "export_attempts_exhausted",
-                    "The export retry budget was exhausted before every signal was delivered",
-                )
+            completed_exhausted = await mark_failed(
+                session,
+                owner,
+                exhausted,
+                False,
+                settings.worker_max_attempts,
+                "export_attempts_exhausted",
+                "The export retry budget was exhausted before every signal was delivered",
+            )
             await session.commit()
         if completed_exhausted:
             EXPORT_EVENTS.labels("dead_letter").inc(completed_exhausted)
@@ -124,7 +126,9 @@ async def export_once(
             settings.otlp_traces_endpoint, settings.otlp_headers_json, settings.otlp_timeout_seconds
         )
         owned_clients.append(traces_client)
-    errors: dict[int, ExportResult] = {}
+    permanent_errors: dict[int, ExportResult] = {}
+    retryable_errors: dict[int, ExportResult] = {}
+    renew_lease = False
     try:
         for signal, transport, builder in (
             ("logs", client, build_logs_request),
@@ -138,43 +142,56 @@ async def export_once(
             ]
             if not pending or transport is None:
                 continue
-            # Each signal gets a fresh bounded lease. Never initiate a subsequent signal
-            # after this claim was stolen or expired during an earlier export.
-            async with factory() as session:
-                observed = await lease_claim_time(session)
-                renewal = await session.execute(
-                    update(InboxEvent)
-                    .where(
-                        InboxEvent.id.in_([event.id for event in pending]),
-                        InboxEvent.status == INBOX_STATUS_PROCESSING,
-                        InboxEvent.lease_owner == owner,
-                        InboxEvent.lease_expires_at > lease_write_time(session),
+            if renew_lease:
+                # Each subsequent signal gets a fresh bounded lease after a prior OTLP call
+                # elapsed time. Never initiate it after this claim was stolen or expired.
+                async with factory() as session:
+                    observed = await lease_claim_time(session)
+                    renewal = await session.execute(
+                        update(InboxEvent)
+                        .where(
+                            InboxEvent.id.in_([event.id for event in pending]),
+                            InboxEvent.status == INBOX_STATUS_PROCESSING,
+                            InboxEvent.lease_owner == owner,
+                            InboxEvent.lease_expires_at > lease_write_time(session),
+                        )
+                        .values(
+                            lease_expires_at=observed
+                            + timedelta(seconds=settings.worker_lease_seconds)
+                        )
+                        .returning(InboxEvent.id)
                     )
-                    .values(
-                        lease_expires_at=observed
-                        + timedelta(seconds=settings.worker_lease_seconds)
-                    )
-                    .returning(InboxEvent.id)
-                )
-                live_ids = set(renewal.scalars().all())
-                await session.commit()
-            pending = [event for event in pending if event.id in live_ids]
-            if not pending:
-                continue
+                    live_ids = set(renewal.scalars().all())
+                    await session.commit()
+                pending = [event for event in pending if event.id in live_ids]
+                if not pending:
+                    continue
+            renew_lease = True
             payload, exportable, invalid, empty = _encode_signal(pending, signal, builder)
-            async with factory() as session:
-                for event in empty:
-                    await _record_signal(session, event, owner, signal, SIGNAL_STATE_NOT_APPLICABLE)
-                for event in invalid:
-                    result = ExportResult(
-                        False,
-                        False,
-                        "otlp_mapping_failed",
-                        "The persisted event cannot be mapped to OTLP",
-                    )
-                    errors[event.id] = result
-                    await _record_signal(session, event, owner, signal, SIGNAL_STATE_FAILED, result)
-                await session.commit()
+            if empty or invalid:
+                async with factory() as session:
+                    if empty:
+                        await _record_signals(
+                            session, empty, owner, signal, SIGNAL_STATE_NOT_APPLICABLE
+                        )
+                    if invalid:
+                        mapping_error = ExportResult(
+                            False,
+                            False,
+                            "otlp_mapping_failed",
+                            "The persisted event cannot be mapped to OTLP",
+                        )
+                        for event in invalid:
+                            permanent_errors[event.id] = mapping_error
+                        await _record_signals(
+                            session,
+                            invalid,
+                            owner,
+                            signal,
+                            SIGNAL_STATE_FAILED,
+                            mapping_error,
+                        )
+                    await session.commit()
             if not exportable:
                 continue
             try:
@@ -183,24 +200,31 @@ async def export_once(
                         result = await transport.export(payload)
             except Exception:
                 result = ExportResult(False, True, "export_internal_error", "OTLP transport failed")
-            async with factory() as session:
+            if result.success:
+                async with factory() as session:
+                    await _record_signals(
+                        session, exportable, owner, signal, SIGNAL_STATE_DELIVERED
+                    )
+                    await session.commit()
+            elif not result.retryable:
                 for event in exportable:
-                    if result.success:
-                        await _record_signal(session, event, owner, signal, SIGNAL_STATE_DELIVERED)
-                    elif not result.retryable:
-                        errors[event.id] = result
-                        await _record_signal(
-                            session, event, owner, signal, SIGNAL_STATE_FAILED, result
-                        )
-                    else:
-                        errors[event.id] = result
-                await session.commit()
+                    permanent_errors[event.id] = result
+                async with factory() as session:
+                    await _record_signals(
+                        session, exportable, owner, signal, SIGNAL_STATE_FAILED, result
+                    )
+                    await session.commit()
+            else:
+                for event in exportable:
+                    retryable_errors[event.id] = result
     finally:
         for transport in owned_clients:
             await transport.close()
     outcomes: dict[str, int] = {}
     delivered_ids: list[int] = []
-    failed_events: list[tuple[InboxEvent, bool]] = []
+    failed_groups: dict[
+        tuple[bool, str, str, str, int | None], list[InboxEvent]
+    ] = defaultdict(list)
     for event in events:
         states = event.export_signal_states_json
         retryable = SIGNAL_STATE_PENDING in states.values()
@@ -208,37 +232,62 @@ async def export_once(
         if not retryable and not failed:
             delivered_ids.append(event.id)
         else:
-            failed_events.append((event, retryable))
+            # Preserve a permanent signal failure code instead of letting a transient retry
+            # error on another signal overwrite the dead-letter cause.
+            if not retryable:
+                error = permanent_errors.get(event.id) or retryable_errors.get(event.id)
+            else:
+                error = permanent_errors.get(event.id) or retryable_errors.get(event.id)
+            if error is None:
+                error = ExportResult(
+                    False,
+                    retryable,
+                    event.last_error_code or "otlp_signal_failed",
+                    event.last_error_message or "A required OTLP signal was not delivered",
+                )
+            elif retryable and event.id in retryable_errors and event.id not in permanent_errors:
+                error = retryable_errors[event.id]
+            retry_after = (
+                retryable_errors[event.id].retry_after_seconds
+                if retryable and event.id in retryable_errors
+                else error.retry_after_seconds
+            )
+            label = (
+                "retry"
+                if retryable and event.attempt_count < settings.worker_max_attempts
+                else "dead_letter"
+            )
+            failed_groups[
+                (
+                    retryable,
+                    label,
+                    error.error_code or "unknown_export_error",
+                    error.error_message or "OTLP export failed",
+                    retry_after,
+                )
+            ].append(event)
     async with factory() as session:
         completed = 0
         if delivered_ids:
             count = await mark_delivered(session, owner, delivered_ids)
             outcomes["delivered"] = outcomes.get("delivered", 0) + count
             completed += count
-        for event, retryable in failed_events:
-            error = errors.get(
-                event.id,
-                ExportResult(
-                    False,
-                    retryable,
-                    event.last_error_code or "otlp_signal_failed",
-                    event.last_error_message or "A required OTLP signal was not delivered",
-                ),
-            )
+        for (
+            retryable,
+            label,
+            error_code,
+            error_message,
+            retry_after_seconds,
+        ), group in failed_groups.items():
             count = await mark_failed(
                 session,
                 owner,
-                [event],
+                group,
                 retryable,
                 settings.worker_max_attempts,
-                error.error_code or "unknown_export_error",
-                error.error_message or "OTLP export failed",
-                error.retry_after_seconds,
-            )
-            label = (
-                "retry"
-                if retryable and event.attempt_count < settings.worker_max_attempts
-                else "dead_letter"
+                error_code,
+                error_message,
+                retry_after_seconds,
             )
             outcomes[label] = outcomes.get(label, 0) + count
             completed += count
@@ -249,34 +298,45 @@ async def export_once(
     return completed + completed_exhausted
 
 
-async def _record_signal(
+async def _record_signals(
     session: AsyncSession,
-    event: InboxEvent,
+    events: Sequence[InboxEvent],
     owner: str,
     signal: str,
     status: str,
     error: ExportResult | None = None,
 ) -> None:
     """Fence progress writes with the same owner and database-clock expiry as finalization."""
-    states = {**event.export_signal_states_json, signal: status}
-    values: dict[str, Any] = {"export_signal_states_json": states}
-    if error is not None:
-        values.update(last_error_code=error.error_code, last_error_message=error.error_message)
-    result = await session.execute(
-        update(InboxEvent)
-        .where(
-            InboxEvent.id == event.id,
-            InboxEvent.status == INBOX_STATUS_PROCESSING,
-            InboxEvent.lease_owner == owner,
-            InboxEvent.lease_expires_at > lease_write_time(session),
-        )
-        .values(**values)
-    )
-    if result.rowcount:  # type: ignore[attr-defined]
-        event.export_signal_states_json = states
+    if not events:
+        return
+    groups: dict[tuple[tuple[str, str], ...], list[InboxEvent]] = defaultdict(list)
+    for event in events:
+        next_states = {**event.export_signal_states_json, signal: status}
+        groups[tuple(sorted(next_states.items()))].append(event)
+    observed = lease_write_time(session)
+    for state_items, group in groups.items():
+        states = dict(state_items)
+        values: dict[str, Any] = {"export_signal_states_json": states}
         if error is not None:
-            event.last_error_code = error.error_code
-            event.last_error_message = error.error_message
+            values.update(last_error_code=error.error_code, last_error_message=error.error_message)
+        result = await session.execute(
+            update(InboxEvent)
+            .where(
+                InboxEvent.id.in_([event.id for event in group]),
+                InboxEvent.status == INBOX_STATUS_PROCESSING,
+                InboxEvent.lease_owner == owner,
+                InboxEvent.lease_expires_at > observed,
+            )
+            .values(**values)
+            .returning(InboxEvent.id)
+        )
+        updated_ids = set(result.scalars().all())
+        for event in group:
+            if event.id in updated_ids:
+                event.export_signal_states_json = states
+                if error is not None:
+                    event.last_error_code = error.error_code
+                    event.last_error_message = error.error_message
 
 
 def _encode_signal(
@@ -286,33 +346,34 @@ def _encode_signal(
 ) -> tuple[bytes, list[InboxEvent], list[InboxEvent], list[InboxEvent]]:
     """Isolate deterministic bad rows and mark signals with no truthful projection empty."""
     if signal == "logs":
-        payload, log_valid, log_invalid = _encode_isolated_batch(events)
+        payload, log_valid, log_invalid = _encode_isolated_projection(events, build_logs_request)
         return payload, log_valid, log_invalid, []
     valid: list[InboxEvent] = []
     invalid: list[InboxEvent] = []
     empty: list[InboxEvent] = []
     group_field = "resource_metrics" if signal == "metrics" else "resource_spans"
+    items: list[Any] = []
     for event in events:
         try:
             request = builder([event])
         except MAPPING_ERRORS:
             invalid.append(event)
         else:
-            (valid if getattr(request, group_field) else empty).append(event)
+            groups = getattr(request, group_field)
+            if groups:
+                valid.append(event)
+                items.extend(groups)
+            else:
+                empty.append(event)
     if not valid:
         return b"", valid, invalid, empty
-    # Classifying empties needs one projection per event, but serialization happens once
-    # for the whole healthy batch instead of once per event plus once for the batch.
-    payload, serialized, serialize_invalid = _encode_isolated_projection(valid, builder)
-    invalid.extend(serialize_invalid)
-    return payload, serialized, invalid, empty
-
-
-def _encode_isolated_batch(
-    events: list[InboxEvent],
-) -> tuple[bytes, list[InboxEvent], list[InboxEvent]]:
-    """Use one encoding on the healthy path; isolate deterministic historical bad rows."""
-    return _encode_isolated_projection(events, build_logs_request)
+    # Assemble the batch directly from the single per-event projection instead of re-building.
+    combined: Any = (
+        ExportMetricsServiceRequest(resource_metrics=items)
+        if signal == "metrics"
+        else ExportTraceServiceRequest(resource_spans=items)
+    )
+    return combined.SerializeToString(), valid, invalid, empty
 
 
 def _encode_isolated_projection(

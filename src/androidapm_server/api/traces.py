@@ -134,6 +134,7 @@ async def get_trace_detail(
         release_version,
         canonical,
         MAX_TRACE_ASSOCIATED_EVENTS,
+        max_scan_rows=settings.query_max_rows,
     )
     session.add(
         _audit(

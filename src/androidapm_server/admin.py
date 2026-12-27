@@ -124,7 +124,7 @@ async def create_ingest_key(arguments: argparse.Namespace) -> str:
             AuditLog(
                 tenant_id=arguments.tenant_id,
                 actor="local-admin-cli",
-                action="ingest_key.create",
+                action="credential.create",
                 object_type="ingest_key",
                 object_id=key_id,
                 result="success",
@@ -173,7 +173,7 @@ async def create_ci_key(arguments: argparse.Namespace) -> str:
             AuditLog(
                 tenant_id=arguments.tenant_id,
                 actor="local-admin-cli",
-                action="ci_key.create",
+                action="credential.create",
                 object_type="ci_key",
                 object_id=key_id,
                 result="success",
@@ -227,7 +227,7 @@ async def create_query_key(arguments: argparse.Namespace) -> str:
             AuditLog(
                 tenant_id=arguments.tenant_id,
                 actor="local-admin-cli",
-                action="query_key.create",
+                action="credential.create",
                 object_type="query_key",
                 object_id=key_id,
                 result="success",
@@ -307,9 +307,9 @@ async def publish_config(arguments: argparse.Namespace) -> int:
             AuditLog(
                 tenant_id=arguments.tenant_id,
                 actor=arguments.created_by,
-                action="remote_config.publish",
+                action="config.publish",
                 object_type="remote_config",
-                object_id=f"{arguments.app_id}:{arguments.environment}:{revision}",
+                object_id=str(revision),
                 result="success",
                 details_json={
                     "app_id": arguments.app_id,

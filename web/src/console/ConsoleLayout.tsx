@@ -1,5 +1,5 @@
 import { canInvestigate } from "../permissions";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -27,13 +27,10 @@ export function ConsoleLayout({ value }: { value: ConsoleContextValue }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const { session, filters, setFilters, dark, setDark } = value;
   const location = useLocation();
-  // Windowed evidence routes remount on filter changes so stale evidence never lingers.
-  // Non-windowed routes (settings, alerts, single event detail) ignore topbar time-range
-  // changes so unsaved forms, one-time secrets, and L1 event audits are preserved.
-  const isNonWindowedRoute = /\/(settings|alerts)$|\/events\/[^/]+$/.test(location.pathname);
-  const evidenceKey = isNonWindowedRoute
-    ? JSON.stringify([location.pathname, location.search, session])
-    : JSON.stringify([location.pathname, location.search, session, filters]);
+  // Key the outlet on route and session (not filters) so changing the time window does not
+  // tear down local UI controls (selected metric, search input, active distribution tab);
+  // each windowed page aborts and clears its own fetched evidence on filter changes.
+  const routeKey = JSON.stringify([location.pathname, location.search, session]);
   const appPath = `/apps/${encodeURIComponent(session.scope.appId)}`;
   const nav = [
     { to: `${appPath}/overview`, label: "总览", icon: BarChart3 },
@@ -52,6 +49,15 @@ export function ConsoleLayout({ value }: { value: ConsoleContextValue }) {
     setFilters((current) => ({ ...current, fromMs: toMs - hours * 60 * 60 * 1_000, toMs }));
   }
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [menuOpen]);
+
   const rangeHours = Math.round((filters.toMs - filters.fromMs) / 3_600_000);
   // The backend reports its runtime environment; only an explicit "local" label
   // justifies the synthetic-preview warning. An invalid label must stay unknown
@@ -61,6 +67,7 @@ export function ConsoleLayout({ value }: { value: ConsoleContextValue }) {
   const hasKnownDeployment = /^[A-Za-z0-9._-]{1,32}$/.test(runtimeEnvironment);
   return (
     <div className="console-shell" data-theme={dark ? "dark" : "light"}>
+      {menuOpen ? <button type="button" className="mobile-backdrop" aria-label="关闭导航遮罩" onClick={() => setMenuOpen(false)} /> : null}
       <aside className={`console-sidebar ${menuOpen ? "open" : ""}`}>
         <div className="console-brand">
           <div className="brand-mark small" aria-hidden="true"><span /><span /><span /></div>
@@ -86,7 +93,7 @@ export function ConsoleLayout({ value }: { value: ConsoleContextValue }) {
 
       <div className="console-workspace">
         <header className="console-topbar">
-          <button className="mobile-menu" type="button" onClick={() => setMenuOpen(true)} aria-label="打开导航"><Menu size={19} /></button>
+          <button className="mobile-menu" type="button" onClick={() => setMenuOpen(true)} aria-label="打开导航" aria-expanded={menuOpen}><Menu size={19} /></button>
           <div className="scope-selector" title="应用范围由 Query 凭据固定">
             <span className="scope-signal" />
             <span><strong>{session.scope.appId}</strong><small>{session.scope.environment}</small></span>
@@ -112,7 +119,7 @@ export function ConsoleLayout({ value }: { value: ConsoleContextValue }) {
           </div>
         </header>
         <main className="console-content">
-          <Outlet key={evidenceKey} context={value} />
+          <Outlet key={routeKey} context={value} />
         </main>
         <footer className="console-footer">
           <span><ShieldCheck size={13} /> fixed tenant/app/environment</span>

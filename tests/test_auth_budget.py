@@ -78,3 +78,14 @@ async def test_rate_admission_happens_before_database_lookup(
         else:
             await query_auth.authenticate_query_key(session, "Bearer synthetic")
     assert caught.value.status_code == 429
+
+
+async def test_bounded_hash_verifier_recovers_after_close() -> None:
+    """An ASGI lifespan restart in the same process must still accept hash work."""
+    verifier = BoundedHashVerifier(1)
+    assert await verifier.run(lambda: "before") == "before"
+    verifier.close()
+    try:
+        assert await verifier.run(lambda: "after") == "after"
+    finally:
+        verifier.close()

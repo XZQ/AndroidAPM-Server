@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import struct
 from dataclasses import dataclass
 
 from google.protobuf.message import DecodeError
@@ -30,6 +31,9 @@ from androidapm_server.protocol.line import _safe_validation_message
 _BATCH_ID_PATTERN = re.compile(r"^b2-[0-9a-f]{32}$")
 _MAX_ARBITRARY_PRECISION_CHARACTERS = 4_096
 _CANONICAL_NON_FINITE_FLOATS = frozenset({"NaN", "Infinity", "-Infinity"})
+# Canonical Kotlin Float.toString()/Double.toString() finite syntax: no whitespace,
+# underscores, or leading '+'.
+_CANONICAL_FINITE_FLOAT = re.compile(r"^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$")
 _INTEGER_BOUNDS = {
     "BYTE": (-128, 127),
     "SHORT": (-32_768, 32_767),
@@ -209,13 +213,23 @@ def _typed_value(typed: ApmTypedValue) -> object:
             raise ValueError(f"{scalar_type} typed value is out of range")
         return parsed
     if scalar_type in {"FLOAT", "DOUBLE"}:
-        parsed_float = float(value)
-        if not math.isfinite(parsed_float):
-            if value not in _CANONICAL_NON_FINITE_FLOATS:
-                raise ValueError(f"{scalar_type} non-finite value must use canonical Kotlin text")
+        if value in _CANONICAL_NON_FINITE_FLOATS:
             # JSON/JSONB cannot portably store IEEE non-finite numbers. Retain the exact
             # text together with field_types instead of emitting invalid JSON.
             return value
+        if not _CANONICAL_FINITE_FLOAT.fullmatch(value):
+            raise ValueError(f"{scalar_type} typed value must use canonical Kotlin text")
+        try:
+            parsed_float = float(value)
+        except ValueError as error:
+            raise ValueError(f"{scalar_type} typed value must be a valid number") from error
+        if not math.isfinite(parsed_float):
+            raise ValueError(f"{scalar_type} typed value is out of finite range")
+        if scalar_type == "FLOAT":
+            try:
+                struct.pack("!f", parsed_float)
+            except OverflowError as error:
+                raise ValueError("FLOAT typed value is out of float32 range") from error
         return parsed_float
     if scalar_type == "CHAR":
         if len(value) != 1:
@@ -227,14 +241,17 @@ def _typed_value(typed: ApmTypedValue) -> object:
     if scalar_type == "BIG_DECIMAL":
         _validate_big_decimal(value)
         return value
-    raise ValueError(f"Unknown typed scalar discriminator: {scalar_type}")
+    raise ValueError("Unknown typed scalar discriminator")
 
 
 def _canonical_integer(value: str) -> int:
     """Parse the canonical base-ten integer text emitted by Kotlin."""
     if len(value) > _MAX_ARBITRARY_PRECISION_CHARACTERS:
         raise ValueError("Integer typed value exceeds 4096 characters")
-    parsed = int(value)
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise ValueError("Integer typed values must use canonical base-ten text") from error
     if str(parsed) != value:
         raise ValueError("Integer typed values must use canonical base-ten text")
     return parsed

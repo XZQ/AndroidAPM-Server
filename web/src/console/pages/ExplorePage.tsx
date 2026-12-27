@@ -1,5 +1,5 @@
 import { canInvestigate } from "../../permissions";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowRight, Filter, Search } from "lucide-react";
 import { Link, useOutletContext } from "react-router-dom";
 
@@ -19,25 +19,51 @@ export function ExplorePage() {
   const [active, setActive] = useState({ module: "", name: "" });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedCursor, setFailedCursor] = useState<string | undefined>(undefined);
+  const controllerRef = useRef<AbortController | null>(null);
   const begin = useRequestGuard();
 
   const load = useCallback(async (cursor?: string) => {
     if (!canInvestigate(session.role)) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const current = begin();
     if (cursor === undefined) setPage(null);
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setFailedCursor(undefined);
     try {
-      const next = await getEvents(filters, undefined, cursor, active.module || undefined, active.name || undefined);
+      const next = await getEvents(
+        filters,
+        undefined,
+        cursor,
+        active.module || undefined,
+        active.name || undefined,
+        controller.signal,
+      );
       if (!current()) return;
-      setPage((current) => cursor !== undefined && current !== null ? { ...next, items: [...current.items, ...next.items] } : next);
-    } catch (caught) { if (current()) setError(handleFailure(caught, "事件探索查询失败")); }
+      setPage((currentPage) => cursor !== undefined && currentPage !== null ? { ...next, items: [...currentPage.items, ...next.items] } : next);
+    } catch (caught) {
+      if (!controller.signal.aborted && current()) {
+        setFailedCursor(cursor);
+        setError(handleFailure(caught, "事件探索查询失败"));
+      }
+    }
     finally { if (current()) setLoading(false); }
   }, [begin, active.module, active.name, filters, handleFailure, session.role]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { controllerRef.current?.abort(); };
+  }, [load]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setActive({ module: module.trim(), name: name.trim() });
+    const nextModule = module.trim();
+    const nextName = name.trim();
+    if (nextModule === active.module && nextName === active.name) {
+      void load();
+      return;
+    }
+    setActive({ module: nextModule, name: nextName });
   }
   const appPath = `/apps/${encodeURIComponent(session.scope.appId)}`;
   if (!canInvestigate(session.role)) {
@@ -54,7 +80,7 @@ export function ExplorePage() {
         <span>时间窗上限由服务端配置，结果使用 HMAC 游标</span>
       </form>
       {page === null && loading ? <LoadingPanel label="正在检索事件…" /> : null}
-      {error !== null ? <ErrorPanel message={error} onRetry={() => void load()} /> : null}
+      {error !== null ? <ErrorPanel message={error} onRetry={() => void load(failedCursor)} /> : null}
       {page !== null ? (
         <section className="console-panel explore-results">
           <SectionHeading title="事件结果" meta={<code>{shortId(page.requestId, 8)}</code>} />

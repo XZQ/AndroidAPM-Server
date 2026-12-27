@@ -14,6 +14,7 @@ from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, verify_d
 from androidapm_server.constants import QUERY_ROLE_ADMIN, QUERY_ROLE_INVESTIGATOR, QUERY_ROLES
 from androidapm_server.db.models import QueryKey, Tenant
 from androidapm_server.errors import ApiError
+from androidapm_server.timeutil import as_utc
 
 QUERY_KEY_PREFIX = "apmq1"
 
@@ -81,9 +82,7 @@ async def _load_query_key(
 def _active_principal(query_key: QueryKey, tenant: Tenant) -> QueryPrincipal:
     """Reject revoked, expired, disabled, or structurally invalid Query identities."""
 
-    expires_at = query_key.expires_at
-    if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
+    expires_at = as_utc(query_key.expires_at) if query_key.expires_at is not None else None
     if (
         not query_key.active
         or query_key.revoked_at is not None

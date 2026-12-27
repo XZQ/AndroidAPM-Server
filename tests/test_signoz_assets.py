@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 
-from androidapm_server.performance_catalog import PERFORMANCE_FIELDS
+from androidapm_server.db.models import InboxEvent, SymbolizationJob
+from androidapm_server.otlp.logs import build_logs_request
+from androidapm_server.performance_catalog import DIMENSION_FIELDS, PERFORMANCE_FIELDS
 from androidapm_server.signoz.assets import find_named_id, load_assets, sync_assets
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,33 +56,62 @@ def test_asset_field_attributes_exist_in_the_exporter_allow_list() -> None:
     dashboards = load_assets(ROOT / "deploy" / "signoz" / "dashboards")
     alerts = load_assets(ROOT / "deploy" / "signoz" / "alerts")
     rendered = json.dumps(dashboards + alerts, sort_keys=True)
-    referenced = set(re.findall(r"android\.apm\.field\.([A-Za-z0-9_]+)", rendered))
-    registered = {field.field for field in PERFORMANCE_FIELDS}
+    referenced = set(re.findall(r"android\.apm\.field\.([A-Za-z0-9_.]+)", rendered))
+    registered = {field.field for field in (*PERFORMANCE_FIELDS, *DIMENSION_FIELDS)}
     assert referenced, "assets must reference at least one registered field"
     assert referenced <= registered, referenced - registered
-    # Base attributes used by the assets must match the exporter's real names (otlp/logs.py).
+    # Derive base attributes directly from build_logs_request() so exporter drift fails tests.
+    sample = InboxEvent(
+        tenant_id="tenant",
+        event_id="evt-1",
+        app_id="app",
+        environment="test",
+        schema_version="3",
+        sdk_version="1.0.0",
+        protocol="protobuf_envelope_v3",
+        scope_identity_quality="AUTHENTICATED",
+        release_identity_quality="OCCURRENCE_BOUND",
+        installation_identity_quality="OCCURRENCE_BOUND",
+        installation_hmac="hmac-value",
+        installation_hmac_key_version="v1",
+        event_timestamp_ms=1_700_000_000_000,
+        occurrence_timestamp_ms=1_700_000_000_000,
+        timestamp_quality="OCCURRENCE",
+        normalization_version=4,
+        incident_fingerprint="fp-1",
+        payload_json={
+            "module": "crash",
+            "name": "java_crash",
+            "kind": "ALERT",
+            "severity": "FATAL",
+            "priority": "CRITICAL",
+            "thread_name": "main",
+            "scene": "Home",
+            "foreground": True,
+        },
+        payload_sha256="a" * 64,
+        normalized_json={"indexed_attributes": {}},
+        request_id="req-1",
+        received_at=datetime(2026, 12, 27, tzinfo=UTC),
+    )
+    sample.symbolization_job = SymbolizationJob(
+        tenant_id="tenant",
+        event_id="evt-1",
+        job_type="java",
+        status="symbolized",
+        input_sha256="b" * 64,
+        fingerprint_sha256="c" * 64,
+        tool_name="retrace",
+        tool_version="1.0",
+    )
+    exported = build_logs_request([sample])
     base_attributes = {
-        "android.apm.event_id",
-        "android.apm.module",
-        "android.apm.name",
-        "android.apm.kind",
-        "android.apm.priority",
-        "android.apm.thread.name",
-        "android.apm.scene",
-        "android.apm.foreground",
-        "android.apm.protocol",
-        "android.apm.schema_version",
-        "android.apm.release_identity_quality",
-        "android.apm.installation_identity_quality",
-        "android.apm.timestamp_quality",
-        "android.apm.normalization_version",
-        "android.apm.installation.hmac",
-        "android.apm.installation.hmac_key_version",
-        "android.apm.incident.fingerprint",
-        "android.apm.crash.fingerprint",
-        "android.apm.symbolization.status",
-        "android.apm.symbolization.tool",
-        "android.apm.symbolization.tool_version",
+        attr.key
+        for resource_log in exported.resource_logs
+        for scope_log in resource_log.scope_logs
+        for record in scope_log.log_records
+        for attr in record.attributes
+        if attr.key.startswith("android.apm.") and not attr.key.startswith("android.apm.field.")
     }
     referenced_base = {
         f"android.apm.{name}"

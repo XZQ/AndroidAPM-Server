@@ -58,6 +58,8 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 
 2026-12-20 提交说明规范化（历史改写，覆盖对提交号的解读）：`main` 当日改写，仅把 2026-09-12 起 42 个提交的类型前缀改为首字母大写（`Fix:`/`Feat:`/`Docs:`/`Chore:`…），代码树逐提交不变；`8064318`（2026-09-07）之后 43 个提交的对象号全部变化（如 `9950f07`→`82fb9c5`、`4536795`→`a974dfe`、`b148f02`→`fd48425`、`94abea0`→`d3c37a9`）。**上文各日期条目、`docs/*.md` 与提交说明正文里的旧提交号均指改写前的提交**，完整对照表与影响见 `docs/PROJECT_HANDOFF.md` 的 2026-12-20「提交说明规范化」条目；首尔线上产物仍按旧号命名（`releases/9950f07-src` 等），运维核对时不要换算。线上版本未变：仍是 `9950f07` 的内容（新历史对应 `82fb9c5`），其后只有文档提交。强推后远端 CI #54 **success**（2m 38s）。
 
+2026-12-27 全仓审计与清理（覆盖上文迁移 head，**尚未部署至首尔**）：十三版 migration head `20261227_0013`（移除 4 个已被取代的 `inbox_events` 冗余 B-tree 索引，并在 PostgreSQL 对齐 `0008` 未命名的两条告警外键约束，使 PostgreSQL `alembic check` 纳入 CI）。本轮同步修复批量入库/符号化 PG 参数分块、制品上传清理竞态与 Windows 长路径、协议 422 原始输入脱敏与严格浮点校验、认证线程池重启与事件循环阻塞、监控快照索引拆分、会话密钥轮换下宿主接线 `UNAVAILABLE`、CLI/API 审计动作统一、Worker 批量进度/单次多信号投影、Web 控制台时间窗锚定/请求取消/表单与密钥保护/跨版本 Trace 跳转、`Dockerfile` 非 root 制品卷目录与 `--mount=from=uv`、以及生产配置/密钥扫描/文档口径漂移。首尔线上仍运行 `9950f07`（迁移 `20261219_0012`）。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2026-12-27 条目为准。
+
 ## Non-negotiable invariants
 
 - A `2xx` ingest response means the complete batch was durably committed to the inbox.

@@ -10,24 +10,35 @@ export function useProductRead<T>(read: (signal?: AbortSignal) => Promise<T>) {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const busyRef = useRef(false);
   const controllerRef = useRef<AbortController | null>(null);
   const begin = useRequestGuard();
   const beginAction = useRequestGuard();
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (keepExisting = false) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     const current = begin();
-    setError(null);
+    setReloading(true);
+    if (!keepExisting) setError(null);
     try {
       const result = await read(controller.signal);
       if (current()) setData(result);
     } catch (caught) {
       if (controller.signal.aborted) return;
       if (current()) {
-        setData(null);
-        setError(handleFailure(caught, "查询失败"));
+        const message = handleFailure(caught, "查询失败");
+        if (keepExisting) {
+          // Keep already-rendered page state (e.g. one-time newly created credentials) visible.
+          setActionError(`操作已提交，但刷新列表失败：${message}`);
+        } else {
+          setData(null);
+          setError(message);
+        }
       }
+    } finally {
+      if (current()) setReloading(false);
     }
   }, [begin, handleFailure, read]);
   useEffect(() => {
@@ -35,14 +46,18 @@ export function useProductRead<T>(read: (signal?: AbortSignal) => Promise<T>) {
     return () => { controllerRef.current?.abort(); };
   }, [reload]);
   async function run<R>(work: () => Promise<R>, success?: (result: R) => void) {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     const current = beginAction();
     setBusy(true); setActionError(null);
     try {
       const result = await work();
-      if (current()) { success?.(result); await reload(); }
+      if (current()) { success?.(result); await reload(true); }
     } catch (caught) { if (current()) setActionError(handleFailure(caught, "操作失败")); }
-    finally { if (current()) setBusy(false); }
+    finally {
+      busyRef.current = false;
+      if (current()) setBusy(false);
+    }
   }
-  return { data, error, actionError, busy, reload, run };
+  return { data, error, actionError, busy, reloading, reload, run };
 }

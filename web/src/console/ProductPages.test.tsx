@@ -211,6 +211,56 @@ it("links an event only to the Trace it declared", async () => {
   expect(screen.getByText("b".repeat(16))).toBeInTheDocument();
 });
 
+it("keeps SettingsPage usable when remote config signing returns 503 and preserves newly created secret if reload fails", async () => {
+  let keysCalls = 0;
+  setup("settings", "admin", (path, init) => {
+    if (path === "/v1/manage/configs" && (!init?.method || init.method === "GET")) {
+      return json({ code: "config_signing_unconfigured", message: "Invalid Ed25519 private key" }, 503);
+    }
+    if (path === "/v1/manage/keys" && (!init?.method || init.method === "GET")) {
+      keysCalls += 1;
+      if (keysCalls > 1) return json({ message: "temporary refresh error" }, 500);
+    }
+    return undefined;
+  });
+  await screen.findByRole("heading", { name: "设置" });
+  expect(screen.getByText(/签名密钥配置异常/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("说明"), { target: { value: "resilient-secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "创建凭据" }));
+  await screen.findByText("apmq1_ephemeral-secret");
+  expect(screen.getByText(/操作已提交，但刷新列表失败/)).toBeInTheDocument();
+});
+
+it("allows typing negative thresholds in AlertsPage and displays baseline StateBadge on PerformancePage", async () => {
+  const view = setup("alerts", "admin", (path, init) => {
+    if (path === "/v1/alerts" && (!init?.method || init.method === "GET")) {
+      return json({
+        ...alerts,
+        metrics: [{ id: "network.status", label: "HTTP Status", unit: "http_status" }],
+      });
+    }
+    return undefined;
+  });
+  await screen.findByRole("heading", { name: "告警" });
+  fireEvent.change(screen.getByLabelText("规则名称"), { target: { value: "Negative sentinel" } });
+  fireEvent.change(screen.getByLabelText("指标"), { target: { value: "network.status" } });
+  fireEvent.change(screen.getByLabelText("阈值"), { target: { value: "-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存规则" }));
+  await waitFor(() => expect(posts.some((item) => item.path === "/v1/alerts/rules" && item.body.threshold === -1)).toBe(true));
+  view.unmount();
+
+  setup("performance", "viewer", (path) => path.startsWith("/v1/query/performance?") ? json({
+    ...performance,
+    dimensions: [{
+      id: "core.host_integration.module_active",
+      current: { state: "PRESENT", counts: { true: 2 }, missingCount: 0, invalidCount: 0, unknownCount: 0, expiredCount: 0 },
+      baseline: { state: "NO_DATA", counts: { true: 0, false: 0 }, missingCount: 0, invalidCount: 0, unknownCount: 0, expiredCount: 0 },
+    }],
+  }) : undefined);
+  await screen.findByRole("heading", { name: "性能分析" });
+  expect(document.querySelector('[data-state="NO_DATA"]')).toBeInTheDocument();
+});
+
 function json(body: unknown, status = 200): Promise<Response> {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }

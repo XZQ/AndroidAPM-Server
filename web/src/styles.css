@@ -16,6 +16,11 @@ html {
   background: #071014;
 }
 
+html[data-theme="light"] {
+  background: #f3f7fa;
+  color: #16222c;
+}
+
 body {
   margin: 0;
   min-width: 320px;
@@ -425,10 +430,6 @@ th, td { padding: 0.8rem 0.65rem; text-align: left; border-bottom: 1px solid var
 th { color: var(--faint); font-size: 0.65rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
 td { color: var(--muted); font-size: 0.76rem; }
 tbody tr:last-child td { border-bottom: 0; }
-
-
-.load-more { margin: 0.7rem; }
-
 
 
 .decision-layout {

@@ -60,7 +60,6 @@ async def ingest_events(
 ) -> IngestAck:
     """Validate and durably commit an SDK batch before returning success."""
     started = time.perf_counter()
-    protocol_label = "unknown"
     if not settings.ingest_enabled:
         raise ApiError(
             503,

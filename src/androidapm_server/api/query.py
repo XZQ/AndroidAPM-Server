@@ -148,6 +148,7 @@ async def get_top_fingerprints(
         include_bucket=False,
         include_device_os=False,
         include_envelope_dims=False,
+        include_late_and_sdk=False,
     )
     no_store(response)
     return build_top_fingerprints(
@@ -189,6 +190,7 @@ async def get_issue_detail(
         late_after_ms=settings.query_late_after_seconds * 1000,
         include_session=False,
         include_envelope_dims=False,
+        include_late_and_sdk=False,
     )
     no_store(response)
     return build_issue_detail(

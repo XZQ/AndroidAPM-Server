@@ -13,7 +13,7 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from androidapm_server.constants import (
     ANR_EVENT,
@@ -382,11 +382,26 @@ class EventMetadataResponse(QueryModel):
     field_states: dict[str, str]
 
 
+def _validate_audit_reason(value: str, *, max_length: int) -> str:
+    """Require a trimmed, printable audit rationale so whitespace cannot bypass min_length."""
+    cleaned = value.strip()
+    if len(cleaned) < 10 or len(cleaned) > max_length:
+        raise ValueError(f"reason must contain 10-{max_length} non-whitespace characters")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError("reason must not contain control characters")
+    return cleaned
+
+
 class RawAccessRequest(QueryModel):
     """Explicit L2 purpose and reason required for an audited raw read."""
 
     purpose_code: str = Field(min_length=1, max_length=64)
     reason: str = Field(min_length=10, max_length=512)
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, value: str) -> str:
+        return _validate_audit_reason(value, max_length=512)
 
 
 class RawEventResponse(QueryModel):
@@ -424,6 +439,11 @@ class ReleaseDecisionRequest(QueryModel):
     evidence_to_ms: int = Field(gt=0)
     reason: str = Field(min_length=10, max_length=2_000)
     evidence: ReleaseEvidence
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, value: str) -> str:
+        return _validate_audit_reason(value, max_length=2_000)
 
 
 class ReleaseDecisionResponse(QueryModel):
@@ -942,8 +962,13 @@ def build_data_quality(
         installation_metric = _metric(
             QUERY_STATE_UNAVAILABLE, to_ms, sample_count, reason=continuity_reason
         )
+    session_continuity_reason = _session_continuity_reason(selected)
     host_integrations, host_coverage = build_host_integrations(
-        host_state_counts, started_sessions, bool(selected), to_ms
+        host_state_counts,
+        started_sessions,
+        bool(selected),
+        to_ms,
+        session_continuity_reason=session_continuity_reason,
     )
     return DataQualityResponse(
         request_id=request_id,
@@ -992,13 +1017,41 @@ def build_host_integrations(
     started_sessions: int,
     has_samples: bool,
     as_of_ms: int,
+    *,
+    session_continuity_reason: str | None = None,
 ) -> tuple[list[HostIntegrationSummary], MetricResult]:
     """Summarize SQL-reduced host integration evidence; silence is never a verdict.
 
     Each count is the number of started sessions whose newest valid report for that
     point recorded that state. Missing integration evidence keeps the point unavailable
     or its coverage unknown; it never claims the host wired or failed to wire a module.
+    When the session HMAC key rotates inside the window, sessions started under one
+    epoch cannot be joined to snapshots under another, so host integration stays
+    explicitly UNAVAILABLE instead of silently under-reporting coverage.
     """
+    if has_samples and session_continuity_reason is not None:
+        items = [
+            HostIntegrationSummary(
+                point=point,
+                label=label,
+                state=QUERY_STATE_UNAVAILABLE,
+                reason=session_continuity_reason,
+                known_session_count=0,
+                total_session_count=0,
+                missing_session_count=0,
+                coverage=None,
+                latest_snapshot_at_ms=None,
+                state_counts={},
+            )
+            for point, label in HOST_INTEGRATION_POINTS
+        ]
+        coverage_metric = _metric(
+            QUERY_STATE_UNAVAILABLE,
+            as_of_ms,
+            0,
+            reason=session_continuity_reason,
+        )
+        return items, coverage_metric
     state_names = {int(value): name for value, name in HOST_INTEGRATION_STATES}
     by_point: dict[int, list[HostIntegrationStateCount]] = defaultdict(list)
     for count in state_counts:
@@ -1707,6 +1760,21 @@ def _installation_continuity_reason(facts: list[QueryFact]) -> str | None:
     return None
 
 
+def _session_continuity_reason(facts: list[QueryFact]) -> str | None:
+    """Detect session HMAC key rotation so cross-epoch joins never under-report coverage."""
+    session_versions = {
+        fact.session_hmac_key_version
+        for fact in facts
+        if _occurrence_bound(fact)
+        and fact.session_identity_quality == IdentityQuality.OCCURRENCE_BOUND.value
+        and fact.session_hmac is not None
+        and fact.session_hmac_key_version is not None
+    }
+    if len(session_versions) > 1:
+        return "SESSION_KEY_ROTATION_BREAKS_CONTINUITY"
+    return None
+
+
 def _installation_count(facts: list[QueryFact], continuity_reason: str | None) -> int | None:
     """Count distinct pseudonyms only within one verified key epoch and complete identity."""
     if continuity_reason:
@@ -1738,6 +1806,8 @@ def _is_late(fact: QueryFact, late_after_ms: int) -> bool:
     """Compare receive time to occurrence time without mixing either query axis."""
     if fact.late is not None:
         return fact.late
+    if fact.received_at is None:
+        return False
     received_ms = int(as_utc(fact.received_at).timestamp() * 1_000)
     return received_ms - fact.occurrence_timestamp_ms > late_after_ms
 

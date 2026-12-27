@@ -13,6 +13,7 @@ from androidapm_server.auth import PASSWORD_HASHER, generate_scoped_key, parse_p
 from androidapm_server.auth_budget import AUTH_ATTEMPTS, HASH_VERIFIER, verify_dummy_secret
 from androidapm_server.db.models import CiKey, Tenant
 from androidapm_server.errors import ApiError
+from androidapm_server.timeutil import as_utc
 
 CI_KEY_PREFIX = "apmci1"
 
@@ -56,9 +57,7 @@ async def authenticate_ci_key(
     except (InvalidHashError, VerificationError, VerifyMismatchError) as error:
         raise _invalid_ci_credential() from error
 
-    expires_at = ci_key.expires_at
-    if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
+    expires_at = as_utc(ci_key.expires_at) if ci_key.expires_at is not None else None
     if (
         not ci_key.active
         or ci_key.revoked_at is not None

@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from androidapm_server.constants import NORMALIZATION_VERSION
 from androidapm_server.db.models import InboxEvent
-from androidapm_server.db.session import get_session_factory
+from androidapm_server.db.session import close_engine, get_session_factory
 from androidapm_server.domain import ApmEvent, NativeFrameIdentity
 from androidapm_server.normalization import normalize_event
 
@@ -78,5 +78,13 @@ async def backfill() -> int:
             await session.commit()
 
 
+async def _run_main() -> int:
+    """Run backfill and dispose the async engine before the event loop exits."""
+    try:
+        return await backfill()
+    finally:
+        await close_engine()
+
+
 if __name__ == "__main__":
-    print(f"Updated retained projections: {asyncio.run(backfill())}")
+    print(f"Updated retained projections: {asyncio.run(_run_main())}")

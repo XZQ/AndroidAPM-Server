@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, ArrowRight, RefreshCw } from "lucide-react";
 import { Link, useOutletContext } from "react-router-dom";
 
-import { getDataQuality, getFingerprints, getReleaseHealth, getReleases } from "../../api";
+import { ApiFailure, getDataQuality, getFingerprints, getReleaseHealth, getReleases } from "../../api";
 import { StateBadge } from "../../components/StateBadge";
 import { formatDateTime, formatPercent, shortId } from "../../format";
 import type { DataQuality, Fingerprints, QueryState, ReleaseHealth } from "../../types";
@@ -15,7 +15,7 @@ const TRUST_STATE_ORDER: QueryState[] = ["ERROR", "UNAVAILABLE", "UNKNOWN_COVERA
 
 export function OverviewPage() {
   const consoleContext = useOutletContext<ConsoleContextValue>();
-  const { filters, setFilters, handleFailure, session } = consoleContext;
+  const { filters, setFilters, releasePinned = false, setReleasePinned, handleFailure, session } = consoleContext;
   const [health, setHealth] = useState<ReleaseHealth | null>(null);
   const [quality, setQuality] = useState<DataQuality | null>(null);
   const [fingerprints, setFingerprints] = useState<Fingerprints | null>(null);
@@ -23,41 +23,58 @@ export function OverviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [newRelease, setNewRelease] = useState(filters.newRelease);
   const [baselineRelease, setBaselineRelease] = useState(filters.baselineRelease);
+  const controllerRef = useRef<AbortController | null>(null);
   const begin = useRequestGuard();
 
+  useEffect(() => {
+    setNewRelease(filters.newRelease);
+    setBaselineRelease(filters.baselineRelease);
+  }, [filters.newRelease, filters.baselineRelease]);
+
   const load = useCallback(async () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const current = begin();
     setHealth(null); setQuality(null); setFingerprints(null);
     setLoading(true);
     setError(null);
-    // Discover real release versions first; a persisted or default filter that has
-    // no events silently hides every page, so snap it to the newest real release.
-    const discovery = await Promise.allSettled([getReleases(filters)]);
-    if (current() && discovery[0].status === "fulfilled") {
-      const found = discovery[0].value.items.map((item) => item.releaseVersion);
-      if (found.length > 0 && !found.includes(filters.newRelease)) {
-        const next = found[0] ?? filters.newRelease;
-        const baseline = found.includes(filters.baselineRelease) && filters.baselineRelease !== next
-          ? filters.baselineRelease
-          : (found.find((version) => version !== next) ?? `${next}-baseline`);
-        setFilters((currentFilters) => (
-          currentFilters.newRelease === next && currentFilters.baselineRelease === baseline
-            ? currentFilters
-            : { ...currentFilters, newRelease: next, baselineRelease: baseline }
-        ));
-        setNewRelease(next);
-        setBaselineRelease(baseline);
+    // Discover real release versions only before the user explicitly pins a release;
+    // a manually entered brand-new 0-event release must remain inspectable.
+    if (!releasePinned) {
+      const discovery = await Promise.allSettled([getReleases(filters, controller.signal)]);
+      if (!current() || controller.signal.aborted) return;
+      if (discovery[0].status === "rejected" && discovery[0].reason instanceof ApiFailure && discovery[0].reason.status === 401) {
+        setError(handleFailure(discovery[0].reason, "总览证据查询失败"));
         setLoading(false);
         return;
       }
+      if (discovery[0].status === "fulfilled") {
+        const found = discovery[0].value.items.map((item) => item.releaseVersion);
+        if (found.length > 0 && !found.includes(filters.newRelease)) {
+          const next = found[0] ?? filters.newRelease;
+          const baseline = found.includes(filters.baselineRelease) && filters.baselineRelease !== next
+            ? filters.baselineRelease
+            : (found.find((version) => version !== next) ?? `${next}-baseline`);
+          setFilters((currentFilters) => (
+            currentFilters.newRelease === next && currentFilters.baselineRelease === baseline
+              ? currentFilters
+              : { ...currentFilters, newRelease: next, baselineRelease: baseline }
+          ));
+          setNewRelease(next);
+          setBaselineRelease(baseline);
+          setLoading(false);
+          return;
+        }
+      }
     }
     const results = await Promise.allSettled([
-      getReleaseHealth(filters),
-      getDataQuality(filters),
-      getFingerprints(filters),
+      getReleaseHealth(filters, controller.signal),
+      getDataQuality(filters, controller.signal),
+      getFingerprints(filters, controller.signal),
     ]);
     const [healthResult, qualityResult, fingerprintResult] = results;
-    if (!current()) return;
+    if (!current() || controller.signal.aborted) return;
     const failure = results.find((result) => result.status === "rejected");
     if (failure?.status === "rejected") {
       setError(handleFailure(failure.reason, "总览证据查询失败"));
@@ -68,15 +85,19 @@ export function OverviewPage() {
     if (qualityResult.status === "fulfilled") setQuality(qualityResult.value);
     if (fingerprintResult.status === "fulfilled") setFingerprints(fingerprintResult.value);
     setLoading(false);
-  }, [begin, filters, handleFailure, setFilters]);
+  }, [begin, filters, handleFailure, releasePinned, setFilters]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { controllerRef.current?.abort(); };
+  }, [load]);
 
   function applyRelease(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const next = newRelease.trim();
     const baseline = baselineRelease.trim();
     if (next === "" || baseline === "" || next === baseline) return;
+    setReleasePinned?.(true);
     setFilters((current) => ({ ...current, newRelease: next, baselineRelease: baseline }));
   }
 
@@ -86,7 +107,9 @@ export function OverviewPage() {
   if (health === null) return null;
 
   const evidenceStates = [health.newRelease.state, health.baselineRelease.state, quality?.state ?? "UNAVAILABLE"];
-  const riskState = TRUST_STATE_ORDER.find((state) => evidenceStates.includes(state)) ?? "PRESENT";
+  const riskState: QueryState =
+    TRUST_STATE_ORDER.find((state) => evidenceStates.includes(state))
+    ?? (evidenceStates.every((state) => state === "ZERO") ? "ZERO" : "PRESENT");
   const topIssues = fingerprints?.items.slice(0, 5) ?? [];
   return (
     <div className="console-page">
@@ -145,12 +168,14 @@ export function OverviewPage() {
           <TrendChart
             timestamps={health.trend.map((point) => point.bucketStartMs)}
             series={[
-              { label: `${filters.newRelease} Crash`, color: "#52d9ba", values: health.trend.map((point) => point.newJavaCrashEvents) },
+              { label: `${filters.newRelease} Java Crash`, color: "#52d9ba", values: health.trend.map((point) => point.newJavaCrashEvents) },
+              { label: `${filters.newRelease} Native Crash`, color: "#e57373", values: health.trend.map((point) => point.newNativeCrashEvents ?? null) },
               { label: `${filters.newRelease} ANR`, color: "#ffb84d", values: health.trend.map((point) => point.newAnrEvents) },
-              { label: `${filters.baselineRelease} Crash`, color: "#63758a", values: health.trend.map((point) => point.baselineJavaCrashEvents) },
+              { label: `${filters.baselineRelease} Java Crash`, color: "#63758a", values: health.trend.map((point) => point.baselineJavaCrashEvents) },
+              { label: `${filters.baselineRelease} Native Crash`, color: "#a56b7a", values: health.trend.map((point) => point.baselineNativeCrashEvents ?? null) },
               { label: `${filters.baselineRelease} ANR`, color: "#c99a5b", values: health.trend.map((point) => point.baselineAnrEvents) },
             ]}
-            summary={`当前版本 Java Crash ${health.newRelease.metrics.javaCrashEvents.value ?? "不可用"}，ANR ${health.newRelease.metrics.anrEvents.value ?? "不可用"}；基线 Java Crash ${health.baselineRelease.metrics.javaCrashEvents.value ?? "不可用"}`}
+            summary={`当前版本 Java Crash ${health.newRelease.metrics.javaCrashEvents.value ?? "不可用"}，Native Crash ${health.newRelease.metrics.nativeCrashEvents.value ?? "不可用"}，ANR ${health.newRelease.metrics.anrEvents.value ?? "不可用"}；基线 Java Crash ${health.baselineRelease.metrics.javaCrashEvents.value ?? "不可用"}`}
           />
         </section>
         <aside className="console-panel release-proof">
@@ -166,7 +191,7 @@ export function OverviewPage() {
         </aside>
       </div>
 
-      <section className="console-panel issues-preview">
+      <section className="console-panel">
         <SectionHeading title="Top Issues" meta={<Link to={`${appPath}/issues`}>查看全部 <ArrowRight size={14} /></Link>} />
         {topIssues.length === 0 ? (
           <p className="table-empty">当前窗口没有合格的 Crash / ANR 指纹。</p>

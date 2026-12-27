@@ -68,13 +68,13 @@ def decode_key(value: str) -> bytes | None:
 
 
 def _is_public_host(domain: str) -> bool:
-    """Accept a real IP literal (IPv4/IPv6) or a dotted hostname, not a bare label."""
+    """Accept a routable IP literal (IPv4/IPv6) or a dotted hostname, not loopback/bare labels."""
     candidate = domain[1:-1] if domain.startswith("[") and domain.endswith("]") else domain
     try:
-        ipaddress.ip_address(candidate)
+        parsed = ipaddress.ip_address(candidate)
     except ValueError:
         return "." in candidate
-    return True
+    return not (parsed.is_loopback or parsed.is_unspecified or parsed.is_link_local)
 
 
 def validate(values: dict[str, str]) -> list[str]:
@@ -152,6 +152,14 @@ def _validate_key_independence(
             seen[secret] = label
 
 
+def _flag_enabled(values: dict[str, str], name: str, *, default: bool) -> bool:
+    """Parse an env boolean flag using the same permissive lowercase convention as Settings."""
+    raw = values.get(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 def export_enabled(values: dict[str, str]) -> bool:
     """Export defaults to on; an explicitly disabled export never contacts the OTLP endpoint."""
     return values.get("APM_EXPORT_ENABLED", "true").strip().lower() != "false"
@@ -174,13 +182,24 @@ def _validate_infrastructure(values: dict[str, str], failures: list[str]) -> Non
     domain = values.get("APM_DOMAIN", "").strip()
     if is_placeholder(domain) or not _is_public_host(domain):
         failures.append("APM_DOMAIN: missing or example-only")
-    # The OTLP endpoint is only contacted while export is enabled; a deployment that
-    # keeps telemetry in the inbox (APM_EXPORT_ENABLED=false) may leave it unconfigured.
-    endpoint = values.get("APM_OTLP_LOGS_ENDPOINT", "")
-    if export_enabled(values) and (
-        not endpoint.startswith("https://") or is_placeholder(endpoint)
-    ):
-        failures.append("APM_OTLP_LOGS_ENDPOINT: must be an external HTTPS OTLP endpoint")
+    # The OTLP endpoints are only contacted while export (and any opt-in signal) is enabled;
+    # a deployment that keeps telemetry in the inbox (APM_EXPORT_ENABLED=false) may leave them
+    # unconfigured.
+    if export_enabled(values):
+        endpoint = values.get("APM_OTLP_LOGS_ENDPOINT", "")
+        if not endpoint.startswith("https://") or is_placeholder(endpoint):
+            failures.append("APM_OTLP_LOGS_ENDPOINT: must be an external HTTPS OTLP endpoint")
+        for flag_name, endpoint_name in (
+            ("APM_OTLP_METRICS_ENABLED", "APM_OTLP_METRICS_ENDPOINT"),
+            ("APM_OTLP_TRACES_ENABLED", "APM_OTLP_TRACES_ENDPOINT"),
+        ):
+            if _flag_enabled(values, flag_name, default=False):
+                signal_endpoint = values.get(endpoint_name, "")
+                if not signal_endpoint.startswith("https://") or is_placeholder(signal_endpoint):
+                    failures.append(
+                        f"{endpoint_name}: must be an external HTTPS OTLP endpoint "
+                        f"when {flag_name} is enabled"
+                    )
 
 
 def main() -> int:

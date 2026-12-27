@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Database, RadioTower, ShieldCheck, TimerReset } from "lucide-react";
 import { useOutletContext } from "react-router-dom";
 
@@ -14,15 +14,22 @@ export function QualityPage() {
   const { filters, handleFailure } = useOutletContext<ConsoleContextValue>();
   const [quality, setQuality] = useState<DataQuality | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
   const begin = useRequestGuard();
   const load = useCallback(async () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const current = begin();
     setQuality(null);
     setError(null);
-    try { const result = await getDataQuality(filters); if (current()) setQuality(result); }
-    catch (caught) { if (current()) setError(handleFailure(caught, "数据质量查询失败")); }
+    try { const result = await getDataQuality(filters, controller.signal); if (current()) setQuality(result); }
+    catch (caught) { if (!controller.signal.aborted && current()) setError(handleFailure(caught, "数据质量查询失败")); }
   }, [begin, filters, handleFailure]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { controllerRef.current?.abort(); };
+  }, [load]);
 
   if (quality === null && error === null) return <LoadingPanel label="正在核对遥测可解释性…" />;
   if (quality === null && error !== null) return <ErrorPanel message={error} onRetry={() => void load()} />;
@@ -87,6 +94,7 @@ function latestAsOf(quality: DataQuality): string {
     quality.sessionIdentity.asOfMs,
     quality.deviceModelCoverage.asOfMs,
     quality.osVersionCoverage.asOfMs,
+    quality.hostIntegrationCoverage.asOfMs,
   ];
   return formatDateTime(Math.max(...timestamps));
 }

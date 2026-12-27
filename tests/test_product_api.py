@@ -755,9 +755,9 @@ async def test_cli_audits_are_visible_in_scoped_management_trail(
     assert revision == 1
 
     audit = (await client.get("/v1/manage/audit", headers=auth(keys))).json()["items"]
-    actions = {item["action"] for item in audit}
-    assert "ci_key.create" in actions
-    assert "remote_config.publish" in actions
+    actions = {(item["action"], item["objectType"]) for item in audit}
+    assert ("credential.create", "ci_key") in actions
+    assert ("config.publish", "remote_config") in actions
 
 
 async def test_tenant_wide_cli_audits_stay_visible_to_every_scoped_admin(product: Any) -> None:
@@ -821,7 +821,7 @@ async def test_cli_publish_config_enforces_the_web_payload_limit(
         )
     async with factory() as session:
         assert (
-            await session.scalar(select(AuditLog).where(AuditLog.action == "remote_config.publish"))
+            await session.scalar(select(AuditLog).where(AuditLog.action == "config.publish"))
             is None
         )
 

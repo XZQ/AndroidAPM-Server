@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 
 from prometheus_client import start_http_server
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from androidapm_server.config import Settings
@@ -29,6 +29,7 @@ from androidapm_server.metrics import (
     INBOX_SNAPSHOT_TIMESTAMP,
     PROCESS_ROLE,
 )
+from androidapm_server.timeutil import as_utc
 
 INBOX_STATES = (
     INBOX_STATUS_PENDING,
@@ -63,25 +64,30 @@ async def refresh_inbox_metrics(session: AsyncSession, now: datetime | None = No
                     text("SELECT set_config('statement_timeout', :budget, true)"),
                     {"budget": str(SNAPSHOT_TIMEOUT_SECONDS * 1000)},
                 )
-            result = await session.execute(
-                select(
-                    InboxEvent.status,
-                    func.count(),
-                    func.sum(case((eligible, 1), else_=0)),
-                    func.min(case((eligible, InboxEvent.received_at), else_=None)),
-                ).group_by(InboxEvent.status)
-            )
-            rows = result.all()
+            # Split backlog eligibility from per-status counts so the claimable scan stays
+            # on active pending/processing rows via ix_inbox_claim, and the status GROUP BY
+            # can execute as an index-only scan without fetching heap timestamps for every
+            # retained delivered/dead_letter row.
+            status_rows = (
+                await session.execute(
+                    select(InboxEvent.status, func.count()).group_by(InboxEvent.status)
+                )
+            ).all()
+            backlog_row = (
+                await session.execute(
+                    select(func.count(), func.min(InboxEvent.received_at)).where(eligible)
+                )
+            ).one()
     except Exception:
         _mark_snapshot_unavailable()
         return False
-    counts = {row[0]: row[1] for row in rows}
-    oldest = min((row[3] for row in rows if row[3] is not None), default=None)
-    if oldest is not None and oldest.tzinfo is None:
-        oldest = oldest.replace(tzinfo=UTC)
+    counts = {row[0]: int(row[1]) for row in status_rows}
+    pending_count = int(backlog_row[0] or 0)
+    oldest_raw = backlog_row[1]
+    oldest = as_utc(oldest_raw) if oldest_raw is not None else None
     for status in INBOX_STATES:
         INBOX_ROWS.labels(status).set(counts.get(status, 0))
-    INBOX_PENDING.set(sum(row[2] for row in rows))
+    INBOX_PENDING.set(pending_count)
     INBOX_OLDEST_SECONDS.set(max(0, (observed - oldest).total_seconds()) if oldest else 0)
     INBOX_SNAPSHOT_TIMESTAMP.set(observed.timestamp())
     INBOX_SNAPSHOT_AVAILABLE.set(1)

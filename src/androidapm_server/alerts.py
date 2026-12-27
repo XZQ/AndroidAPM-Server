@@ -524,19 +524,8 @@ async def alert_loop() -> None:
                                     isolate_budget_errors=True,
                                 )
                                 await session.commit()
-                        except ApiError as error:
-                            if error.code == "query_row_limit":
-                                # p95 rules still project rows: a budget-blocked window keeps
-                                # existing episodes unchanged (fail closed) but must stay
-                                # operationally visible instead of degrading silently.
-                                logger.warning(
-                                    "alert_evaluation_budget_blocked",
-                                    tenant_id=tenant,
-                                    app_id=app,
-                                    environment=environment,
-                                )
-                            else:
-                                logger.warning("alert_scope_evaluation_failed", tenant_id=tenant)
+                        except ApiError:
+                            logger.warning("alert_scope_evaluation_failed", tenant_id=tenant)
                         except Exception:
                             logger.warning(
                                 "alert_scope_evaluation_failed",

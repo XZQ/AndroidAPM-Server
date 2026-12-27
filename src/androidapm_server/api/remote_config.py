@@ -62,7 +62,7 @@ async def get_remote_config(
     if not rollout_includes(rollout_salt, installation_id, config.rollout_basis_points):
         return Response(status_code=204)
     etag = f'"config-{config.revision}"'
-    if request.headers.get("if-none-match") == etag:
+    if _if_none_match_matches(request.headers.get("if-none-match"), etag):
         return Response(
             status_code=304,
             headers={"ETag": etag, "Cache-Control": "private, no-cache"},
@@ -81,3 +81,18 @@ async def get_remote_config(
         content=content,
         headers={"ETag": etag, "Cache-Control": "private, no-cache"},
     )
+
+
+def _if_none_match_matches(header_value: str | None, etag: str) -> bool:
+    """Match strong, weak (W/), or comma-separated ETag lists per RFC 9110."""
+    if not header_value:
+        return False
+    for candidate in header_value.split(","):
+        tag = candidate.strip()
+        if tag == "*":
+            return True
+        if tag.startswith("W/"):
+            tag = tag[2:].strip()
+        if tag == etag:
+            return True
+    return False

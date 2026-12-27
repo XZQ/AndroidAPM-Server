@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from androidapm_server.artifacts import BUILD_ID_PATTERN, SUPPORTED_ABIS
+from androidapm_server.artifacts import BUILD_ID_PATTERN, SUPPORTED_ABIS, artifact_file_exists
 from androidapm_server.constants import (
     SYMBOL_JOB_JAVA,
     SYMBOL_JOB_NATIVE,
@@ -72,7 +72,7 @@ async def symbolize_job(
     native_artifacts: NativeArtifacts | None = None,
 ) -> SymbolizationResult:
     """Run the configured tool with exact artifact identity and no shell interpretation."""
-    if not await asyncio.to_thread(artifact_path.is_file):
+    if not await asyncio.to_thread(artifact_file_exists, artifact_path):
         raise SymbolizationFailure(
             "artifact_blob_missing", "The registered symbol artifact file is missing", True
         )
@@ -189,7 +189,7 @@ async def _symbolize_native(
                 "The Native artifact does not match the occurrence scope and build",
                 False,
             )
-        if not await asyncio.to_thread(path.is_file):
+        if not await asyncio.to_thread(artifact_file_exists, path):
             raise SymbolizationFailure(
                 "artifact_blob_missing", "A registered Native artifact file is missing", True
             )

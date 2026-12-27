@@ -32,7 +32,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # documents and empty values are configuration, not committed credentials.
 ASSIGNED_SECRET = re.compile(
     r"^[ \t]*(?:APM_[A-Z0-9_]*(?:_KEY_B64|_KEY|_SECRET_B64|_SECRET)"
-    r"|POSTGRES_PASSWORD)[ \t]*[:=][ \t]*[\"']?([^\s\"'#,{}]+)",
+    r"|POSTGRES_PASSWORD|SIGNOZ_API_KEY)[ \t]*[:=][ \t]*[\"']?([^\s\"'#,{}]+)",
     re.IGNORECASE | re.MULTILINE,
 )
 ASSIGNED_DATABASE_URL = re.compile(
@@ -44,10 +44,16 @@ ASSIGNED_HMAC_RING = re.compile(
     r"^[ \t]*APM_INSTALLATION_HMAC_KEYS_JSON[ \t]*[:=][ \t]*[\"']?(\{[^\r\n]+\})",
     re.IGNORECASE | re.MULTILINE,
 )
+ASSIGNED_SECRET_JSON = re.compile(
+    r"^[ \t]*(?:APM_NOTIFICATION_CHANNELS_JSON|APM_OTLP_HEADERS_JSON)"
+    r"[ \t]*[:=][ \t]*[\"']?(\{[^\r\n]+\})",
+    re.IGNORECASE | re.MULTILINE,
+)
 JSON_KEY_VALUE = re.compile(r'"[^"]+"\s*:\s*"([^"]+)"')
 PLACEHOLDER_MARKERS = (
     "replace-with",
     "change-me",
+    "configured-in-",
     "test-only",
     "example",
     "dummy",
@@ -104,6 +110,11 @@ def findings(text: str) -> list[str]:
         ring_text = match.group(1)
         if any(not is_placeholder(val.group(1)) for val in JSON_KEY_VALUE.finditer(ring_text)):
             labels.append("assigned installation HMAC key ring")
+            break
+    for match in ASSIGNED_SECRET_JSON.finditer(text):
+        json_text = match.group(1)
+        if any(not is_placeholder(val.group(1)) for val in JSON_KEY_VALUE.finditer(json_text)):
+            labels.append("assigned secret JSON config")
             break
     return labels
 

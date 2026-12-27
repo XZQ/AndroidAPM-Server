@@ -95,7 +95,23 @@ def test_terminal_backfill_and_maintenance_indexes_round_trip(tmp_path: Path) ->
             assert {"ix_audit_created"} <= {
                 item["name"] for item in inspect(connection).get_indexes("audit_logs")
             }
+            # Revision 0013 drops the four superseded inbox B-tree indexes.
+            inbox_indexes = {
+                item["name"] for item in inspect(connection).get_indexes("inbox_events")
+            }
+            dropped_by_0013 = {
+                "ix_inbox_retention",
+                "ix_inbox_tenant_received",
+                "ix_inbox_query_release",
+                "ix_inbox_incident_fingerprint",
+            }
+            assert inbox_indexes.isdisjoint(dropped_by_0013)
         migrate("downgrade", "-1")
+        with engine.begin() as connection:
+            restored = {
+                item["name"] for item in inspect(connection).get_indexes("inbox_events")
+            }
+            assert dropped_by_0013 <= restored
         migrate("upgrade", "head")
         migrate("downgrade", "base")
     finally:

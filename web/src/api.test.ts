@@ -88,3 +88,14 @@ it("encodes the stable fingerprint in the Issue detail request", async () => {
     "/v1/query/issues/java%2Fmain%20thread?fromMs=1000&toMs=2000",
   );
 });
+
+it("falls back to HTTP status text when a non-JSON HTTP/2 error has empty statusText", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response("<html>502 Bad Gateway</html>", { status: 502, statusText: "" }),
+  );
+
+  await expect(login("apmq1_key_secret")).rejects.toMatchObject({
+    status: 502,
+    message: "请求失败（HTTP 502）",
+  });
+});

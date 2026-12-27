@@ -488,3 +488,34 @@ async def test_second_native_module_waits_without_attempt_and_upload_wakes_job(
             artifact.id for artifact in artifacts
         ]
         assert inbox is not None and inbox.status == INBOX_STATUS_PENDING
+
+
+@pytest.mark.asyncio
+async def test_final_pre_tool_retryable_failure_records_failed_metric_not_retry(
+    factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from androidapm_server.constants import SYMBOL_STATUS_FAILED
+    from androidapm_server.metrics import SYMBOLIZATION_JOBS
+
+    await seed_job(factory, "pretool-final", artifact=True)
+    async with factory() as session:
+        job = await session.scalar(select(SymbolizationJob))
+        assert job is not None
+        job.attempt_count = 2
+        await session.commit()
+    configure_worker(monkeypatch, factory, tmp_path)
+    monkeypatch.setattr(
+        symbolizer_worker,
+        "resolve_artifact",
+        AsyncMock(side_effect=SymbolizationFailure("artifact_store_busy", "busy", True)),
+    )
+    before_failed = SYMBOLIZATION_JOBS.labels("failed", "java")._value.get()
+    before_retry = SYMBOLIZATION_JOBS.labels("retry", "java")._value.get()
+    assert await symbolize_once("owner") == 1
+    assert SYMBOLIZATION_JOBS.labels("failed", "java")._value.get() == before_failed + 1
+    assert SYMBOLIZATION_JOBS.labels("retry", "java")._value.get() == before_retry
+    async with factory() as session:
+        job = await session.scalar(select(SymbolizationJob))
+        assert job is not None and job.status == SYMBOL_STATUS_FAILED

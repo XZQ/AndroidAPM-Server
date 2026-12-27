@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import and_, case, func, or_, select
@@ -27,6 +26,7 @@ from androidapm_server.performance_catalog import (
 )
 from androidapm_server.query import QueryModel, QueryScope, scope_for
 from androidapm_server.query_auth import QueryPrincipal
+from androidapm_server.timeutil import as_utc
 
 
 class Observation(QueryModel):
@@ -573,9 +573,7 @@ def build_performance(
                     current_counts[key] += 1
                 if row["app_version"] == baseline_release:
                     baseline_counts[key] += 1
-        received: datetime = row["received_at"]
-        if received.tzinfo is None:
-            received = received.replace(tzinfo=UTC)
+        received = as_utc(row["received_at"])
         late += int(received.timestamp() * 1000 - row["occurrence_timestamp_ms"] > late_after_ms)
     return PerformanceResponse(
         request_id=request_id,

@@ -310,6 +310,16 @@ def test_decode_web_session_rejects_tampered_signature_and_encoding() -> None:
     assert decode_web_session(token, _session_settings()).key_id == "0123456789abcdef01"
 
 
+def test_create_web_session_rejects_non_hex_key_id() -> None:
+    from androidapm_server.query_auth import QueryPrincipal
+    from androidapm_server.web_auth import create_web_session
+
+    principal = QueryPrincipal("t", "manual-non-hex", "app", "test", "viewer", None)
+    with pytest.raises(ApiError) as caught:
+        create_web_session(principal, _session_settings())
+    assert caught.value.status_code == 401
+
+
 @pytest.mark.parametrize(
     ("cookie_bytes", "header_bytes"),
     [(b"abc\xff", b"abc\xff"), (b"abc\xff", b"abc"), (b"abc", b"abc\xff")],

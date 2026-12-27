@@ -12,7 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from androidapm_server.artifacts import LocalArtifactStore
 from androidapm_server.config import Settings, get_settings
-from androidapm_server.constants import SYMBOL_JOB_NATIVE, SYMBOLIZER_FINALIZE_MARGIN_SECONDS
+from androidapm_server.constants import (
+    SYMBOL_JOB_NATIVE,
+    SYMBOL_STATUS_PENDING,
+    SYMBOLIZER_FINALIZE_MARGIN_SECONDS,
+)
 from androidapm_server.db.leases import new_lease_owner
 from androidapm_server.db.models import SymbolizationJob
 from androidapm_server.db.session import close_engine, get_session_factory
@@ -205,11 +209,7 @@ async def _record_failure(
         await session.commit()
     if not changed:
         return None
-    return (
-        "retry"
-        if error.retryable and job.attempt_count < settings.symbolizer_max_attempts
-        else "failed"
-    )
+    return "retry" if job.status == SYMBOL_STATUS_PENDING else "failed"
 
 
 async def symbolizer_loop() -> None:

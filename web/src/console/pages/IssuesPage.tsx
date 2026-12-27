@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import { Link, useOutletContext } from "react-router-dom";
 
@@ -17,15 +17,22 @@ export function IssuesPage() {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [family, setFamily] = useState("ALL");
+  const controllerRef = useRef<AbortController | null>(null);
   const begin = useRequestGuard();
   const load = useCallback(async () => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const current = begin();
     setData(null);
     setError(null);
-    try { const result = await getFingerprints(filters); if (current()) setData(result); }
-    catch (caught) { if (current()) setError(handleFailure(caught, "Issues 聚合查询失败")); }
+    try { const result = await getFingerprints(filters, controller.signal); if (current()) setData(result); }
+    catch (caught) { if (!controller.signal.aborted && current()) setError(handleFailure(caught, "Issues 聚合查询失败")); }
   }, [begin, filters, handleFailure]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { controllerRef.current?.abort(); };
+  }, [load]);
 
   const items = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -51,7 +58,7 @@ export function IssuesPage() {
       {data === null && error === null ? <LoadingPanel label="正在聚合 Issues…" /> : null}
       {error !== null ? <ErrorPanel message={error} onRetry={() => void load()} /> : null}
       {data !== null ? (
-        <section className="console-panel issues-list-panel">
+        <section className="console-panel">
           {data.installationReason ? <p>{reasonLabel(data.installationReason)}</p> : null}
           <div className="issues-summary">
             <div><strong>{data.items.length}</strong><span>稳定指纹</span></div>
@@ -61,7 +68,7 @@ export function IssuesPage() {
           </div>
           {items.length === 0 ? <EmptyPanel title="没有匹配的问题" message="调整问题类型或搜索条件；无结果不会被解释为健康零值。" /> : (
             <div className="console-table-wrap">
-              <table className="console-table issue-table">
+              <table className="console-table">
                 <thead><tr><th>问题</th><th>事件数</th><th>影响安装</th><th>首次发生</th><th>最近发生</th><th><span className="sr-only">详情</span></th></tr></thead>
                 <tbody>{items.map((item) => (
                   <tr key={item.fingerprint}>

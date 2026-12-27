@@ -166,6 +166,23 @@ async def test_replay_is_acknowledged_without_second_row(session: AsyncSession) 
 
 
 @pytest.mark.asyncio
+async def test_large_batch_chunks_multi_row_insert_and_skips_replayed_rows(
+    session: AsyncSession,
+) -> None:
+    batch = [event(f"chunk-{idx:04d}") for idx in range(260)]
+    first = await insert_batch(session, metadata(), batch)
+    await session.commit()
+    second = await insert_batch(session, metadata(), batch)
+    await session.commit()
+
+    count = await session.scalar(select(func.count()).select_from(InboxEvent))
+    assert first.inserted == 260
+    assert second.inserted == 0
+    assert second.duplicates == 260
+    assert count == 260
+
+
+@pytest.mark.asyncio
 async def test_same_event_id_isolated_by_tenant(session: AsyncSession) -> None:
     await insert_batch(session, metadata("tenant-a"), [event("same")])
     await session.commit()

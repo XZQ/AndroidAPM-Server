@@ -9,7 +9,11 @@ services:
     environment: *production-environment
 
   gateway:
-    environment: *production-environment
+    environment:
+      <<: *production-environment
+      # When Caddy runs as a sibling container on the Docker bridge network, set
+      # FORWARDED_ALLOW_IPS to that bridge subnet (never '*') so uvicorn trusts X-Forwarded-*.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
 
   worker:
     environment: *production-environment

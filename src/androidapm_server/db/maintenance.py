@@ -122,25 +122,29 @@ async def maintain_once(
                     SymbolizationJob.status.in_(UNFINISHED_SYMBOL_STATUSES),
                 )
             )
+            delivered_cutoff = observed - timedelta(days=settings.delivered_retention_days)
+            dead_letter_cutoff = observed - timedelta(days=settings.dead_letter_retention_days)
             statement = (
                 select(InboxEvent)
                 # Every terminal writer sets finalized_at (legacy rows were backfilled by
                 # migration 0012), so the prune walks ix_inbox_retention_finalized in order
-                # instead of evaluating COALESCE over every retained row.
+                # instead of evaluating COALESCE over every retained row. Top-level status
+                # and finalized_at upper bounds let PostgreSQL stop scanning once past the
+                # newer retention cutoff even when 0 rows are expired.
                 .options(selectinload(InboxEvent.symbolization_job))
                 .where(
                     InboxEvent.raw_pruned_at.is_(None),
+                    InboxEvent.status.in_((INBOX_STATUS_DELIVERED, INBOX_STATUS_DEAD_LETTER)),
+                    InboxEvent.finalized_at <= max(delivered_cutoff, dead_letter_cutoff),
                     ~unfinished,
                     or_(
                         and_(
                             InboxEvent.status == INBOX_STATUS_DELIVERED,
-                            InboxEvent.finalized_at
-                            <= observed - timedelta(days=settings.delivered_retention_days),
+                            InboxEvent.finalized_at <= delivered_cutoff,
                         ),
                         and_(
                             InboxEvent.status == INBOX_STATUS_DEAD_LETTER,
-                            InboxEvent.finalized_at
-                            <= observed - timedelta(days=settings.dead_letter_retention_days),
+                            InboxEvent.finalized_at <= dead_letter_cutoff,
                         ),
                     ),
                 )
@@ -283,7 +287,7 @@ async def maintain_once(
             expired_audit = (
                 select(AuditLog.id)
                 .where(AuditLog.created_at <= audit_cutoff)
-                .order_by(AuditLog.id)
+                .order_by(AuditLog.created_at, AuditLog.id)
                 .limit(settings.retention_batch_size)
             )
             audit_ids = [row[0] for row in (await session.execute(expired_audit)).all()]

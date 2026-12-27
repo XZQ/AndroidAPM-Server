@@ -47,10 +47,10 @@ export function DecisionPanel({
 
   const release = health.newRelease;
   return (
-    <section className="panel decision-panel" aria-labelledby="decision-heading">
-      <div className="section-heading">
+    <section className="console-panel decision-panel" aria-labelledby="decision-heading">
+      <div className="console-section-heading">
         <div>
-          <p className="eyebrow">HUMAN GATE</p>
+          <p className="console-eyebrow">HUMAN GATE</p>
           <h2 id="decision-heading">人工发布决策</h2>
         </div>
         <span className="human-only">只记录，不自动操作发布系统</span>
@@ -59,7 +59,7 @@ export function DecisionPanel({
         <form className="decision-form" onSubmit={(event) => void submit(event)}>
           <div className="decision-options" role="radiogroup" aria-label="发布决策">
             {(Object.keys(DECISION_LABELS) as ReleaseDecisionValue[]).map((value) => (
-              <label key={value} className={`decision-option option-${value}`}>
+              <label key={value} className="decision-option">
                 <input
                   type="radio"
                   name="decision"
@@ -95,7 +95,7 @@ export function DecisionPanel({
           </label>
           {error !== null && <div className="inline-error" role="alert">{error}</div>}
           <button
-            className={`primary-button action-${decision}`}
+            className={decision === "continue" ? "primary-button" : `primary-button action-${decision}`}
             type="submit"
             disabled={submitting || !confirmed || reason.trim().length < 10}
           >
@@ -112,6 +112,14 @@ export function DecisionPanel({
             <div>
               <dt>Java Crash</dt>
               <dd>{formatMetric(release.metrics.javaCrashEvents)}</dd>
+            </div>
+            <div>
+              <dt>Native Crash</dt>
+              <dd>{formatMetric(release.metrics.nativeCrashEvents)}</dd>
+            </div>
+            <div>
+              <dt>历史 Tombstone</dt>
+              <dd>{formatMetric(release.metrics.nativeTombstoneEvents)}</dd>
             </div>
             <div>
               <dt>ANR</dt>

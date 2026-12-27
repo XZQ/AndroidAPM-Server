@@ -16,6 +16,7 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import (
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
 
 from androidapm_server.constants import RETRY_AFTER_MAX_SECONDS
+from androidapm_server.timeutil import as_utc
 
 OTLP_CONTENT_TYPE = "application/x-protobuf"
 RETRYABLE_STATUS_CODES = frozenset({408, 429})
@@ -145,10 +146,8 @@ def _parse_retry_after(value: str | None) -> int | None:
         seconds = int(value)
     except ValueError:
         try:
-            target = parsedate_to_datetime(value)
+            target = as_utc(parsedate_to_datetime(value))
             now = datetime.now(UTC)
-            if target.tzinfo is None:
-                target = target.replace(tzinfo=UTC)
             seconds = max(0, int((target - now).total_seconds()))
         except (TypeError, ValueError, OverflowError):
             return None

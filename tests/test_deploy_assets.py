@@ -66,6 +66,7 @@ def test_container_drops_root_and_signoz_versions_are_pinned() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     versions = (ROOT / "deploy" / "signoz" / "VERSIONS.env").read_text(encoding="utf-8")
     assert "USER 10001:10001" in dockerfile
+    assert "chown 10001:10001 /var/lib/androidapm/artifacts" in dockerfile
     assert "SIGNOZ_VERSION=v0.133.0" in versions
     assert "SIGNOZ_FOUNDRY_VERSION=v0.2.13" in versions
 

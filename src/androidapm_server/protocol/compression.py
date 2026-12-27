@@ -20,8 +20,6 @@ def decompress_gzip_bounded(payload: bytes, max_output_bytes: int) -> bytes:
             chunk = payload[cursor : cursor + DECOMPRESSION_CHUNK_BYTES]
             cursor += len(chunk)
             remaining = max_output_bytes - len(output)
-            if remaining < 0:
-                raise _payload_too_large()
             output.extend(decompressor.decompress(chunk, remaining + 1))
             if len(output) > max_output_bytes or decompressor.unconsumed_tail:
                 raise _payload_too_large()

@@ -109,7 +109,7 @@ def version_and_migration_drift(docs_dir: Path) -> list[str]:
         failures.append(f"ambiguous Alembic head: {sorted(heads)}")
     else:
         head = next(iter(heads))
-        for path in (ROOT / "AGENTS.md", docs_dir / "PROJECT_HANDOFF.md"):
+        for path in (ROOT / "README.md", ROOT / "AGENTS.md", docs_dir / "PROJECT_HANDOFF.md"):
             if head not in path.read_text(encoding="utf-8"):
                 failures.append(f"stale documented Alembic head in {path.relative_to(ROOT)}")
 

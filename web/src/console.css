@@ -14,7 +14,7 @@ html,
 body,
 #root {
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 .spin { animation: console-spin 0.9s linear infinite; }
@@ -157,7 +157,8 @@ body,
 .release-proof dl div, .count-panel dl div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.55rem 0; border-bottom: 1px solid var(--line); }
 .release-proof dt, .count-panel dt { color: var(--muted); font-size: 0.68rem; }
 .release-proof dd, .count-panel dd { margin: 0; color: var(--text); font-size: 0.7rem; text-align: right; overflow-wrap: anywhere; }
-.release-proof p, .quality-boundary li { color: var(--muted); font-size: 0.68rem; line-height: 1.6; }
+.release-proof p { color: var(--muted); font-size: 0.68rem; line-height: 1.6; }
+.inline-note { margin: 0; padding: 0.6rem 0.85rem; border: 1px solid var(--line); border-radius: 5px; background: var(--panel-soft); color: var(--muted); font-size: 0.72rem; }
 
 .console-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; contain: inline-size layout paint; }
 .console-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 0.72rem; }
@@ -237,8 +238,9 @@ body,
 .quality-boundary ul { margin: 0; padding-left: 1.2rem; }
 .quality-boundary li { margin: 0.45rem 0; color: var(--muted); font-size: 0.7rem; line-height: 1.5; }
 
-.release-status-band { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.release-status-band { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .decision-panel { background: var(--panel); }
+.mobile-backdrop { display: none; }
 
 
 
@@ -251,8 +253,9 @@ body,
 
 @media (max-width: 820px) {
   .console-shell { display: block; }
-  .console-sidebar { transform: translateX(-105%); transition: transform 180ms ease; box-shadow: var(--shadow); }
-  .console-sidebar.open { transform: translateX(0); }
+  .mobile-backdrop { display: block; position: fixed; inset: 0; z-index: 15; border: 0; padding: 0; background: rgba(4, 10, 14, 0.55); }
+  .console-sidebar { transform: translateX(-105%); visibility: hidden; transition: transform 180ms ease, visibility 180ms ease; box-shadow: var(--shadow); }
+  .console-sidebar.open { transform: translateX(0); visibility: visible; }
   .console-workspace { min-height: 100vh; }
   .mobile-menu, .mobile-close { display: grid; }
   .mobile-close { margin-left: auto; }
@@ -316,3 +319,6 @@ body,
 
 .product-table a { color: var(--accent); }
 .product-table tbody th { text-transform: none; letter-spacing: normal; color: var(--text); }
+.product-table tbody tr:last-child th { border-bottom: 0; }
+.product-form label.product-checkbox { display: inline-flex; flex-direction: row; align-items: center; gap: 0.45rem; cursor: pointer; }
+.product-form label.product-checkbox input[type="checkbox"] { width: auto; min-height: auto; margin: 0; }

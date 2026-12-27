@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
-from datetime import UTC
 from typing import Any
 
 from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
@@ -25,6 +24,7 @@ from opentelemetry.proto.resource.v1.resource_pb2 import Resource
 
 from androidapm_server.db.models import InboxEvent
 from androidapm_server.domain import IdentityQuality
+from androidapm_server.timeutil import as_utc
 
 SCOPE_NAME = "androidapm-server"
 SCOPE_VERSION = "0.1.0"
@@ -143,11 +143,7 @@ def _log_record(event: InboxEvent) -> LogRecord:
             attributes["android.apm.symbolization.tool"] = symbolization.tool_name
         if symbolization.tool_version:
             attributes["android.apm.symbolization.tool_version"] = symbolization.tool_version
-    received_at = (
-        event.received_at
-        if event.received_at.tzinfo is not None
-        else event.received_at.replace(tzinfo=UTC)
-    )
+    received_at = as_utc(event.received_at)
     return LogRecord(
         time_unix_nano=(event.occurrence_timestamp_ms or event.event_timestamp_ms) * 1_000_000,
         observed_time_unix_nano=int(received_at.timestamp() * 1_000_000_000),

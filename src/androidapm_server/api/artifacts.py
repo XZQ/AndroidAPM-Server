@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from androidapm_server.api.ingest import _required_header
@@ -36,7 +37,7 @@ from androidapm_server.constants import (
     MAX_IDENTIFIER_BYTES,
 )
 from androidapm_server.db.artifacts import register_artifact
-from androidapm_server.db.models import AuditLog
+from androidapm_server.db.models import AuditLog, SymbolArtifact
 from androidapm_server.db.session import get_session
 from androidapm_server.db.symbolization import requeue_matching_missing_jobs
 from androidapm_server.errors import ApiError
@@ -98,7 +99,7 @@ async def _upload(
         CI_SCOPE_ARTIFACT_WRITE,
         app_id,
     )
-    if request.headers.get("content-encoding"):
+    if request.headers.get("content-encoding", "").strip():
         raise ApiError(415, "unsupported_content_encoding", "Artifact uploads must not be encoded")
     content_type = request.headers.get("content-type", "").split(";", maxsplit=1)[0].lower()
     supported_content_types = (
@@ -201,8 +202,23 @@ async def _upload(
             registration is not None and not registration.inserted and not registration.conflict
         )
         if not existed_before and not is_existing_duplicate:
-            with suppress(OSError):
-                await store.discard(promoted)
+            # Verify no concurrent upload committed this content-addressed path before unlinking.
+            still_referenced = True
+            try:
+                await session.rollback()
+                existing_row = (
+                    await session.execute(
+                        select(SymbolArtifact.id)
+                        .where(SymbolArtifact.storage_key == storage_key)
+                        .limit(1)
+                    )
+                ).first()
+                still_referenced = existing_row is not None
+            except Exception:
+                still_referenced = True
+            if not still_referenced:
+                with suppress(OSError):
+                    await store.discard(promoted)
         raise
     return ArtifactAck(
         artifactId=registration.artifact.id,

@@ -21,21 +21,23 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     PATH="/app/.venv/bin:${PATH}"
 
-COPY --from=uv /uv /uvx /bin/
 WORKDIR /app
 
 RUN groupadd --system --gid 10001 androidapm \
-    && useradd --system --uid 10001 --gid androidapm --home-dir /nonexistent androidapm
+    && useradd --system --uid 10001 --gid androidapm --home-dir /nonexistent androidapm \
+    && mkdir -p /var/lib/androidapm/artifacts \
+    && chown 10001:10001 /var/lib/androidapm/artifacts
 
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN --mount=from=uv,source=/uv,target=/bin/uv uv sync --frozen --no-dev --no-install-project
+
+COPY src ./src
+RUN --mount=from=uv,source=/uv,target=/bin/uv uv sync --frozen --no-dev
 
 COPY alembic.ini ./
 COPY alembic ./alembic
 COPY scripts ./scripts
-COPY src ./src
 COPY --from=web-builder /web/dist ./web/dist
-RUN uv sync --frozen --no-dev
 
 USER 10001:10001
 EXPOSE 8080

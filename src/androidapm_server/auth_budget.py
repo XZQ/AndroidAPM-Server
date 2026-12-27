@@ -42,7 +42,10 @@ def _busy() -> ApiError:
 async def verify_dummy_secret(secret: str) -> None:
     """Spend one verification for an unknown key id so timing does not reveal existence."""
     try:
-        await HASH_VERIFIER.verify(SHARED_PASSWORD_HASHER.verify, dummy_argon2_hash(), secret)
+        # Compute the lazy dummy hash inside the bounded worker thread, not the event loop.
+        await HASH_VERIFIER.run(
+            lambda: SHARED_PASSWORD_HASHER.verify(dummy_argon2_hash(), secret)
+        )
     except (InvalidHashError, VerificationError, VerifyMismatchError):
         pass
 
@@ -75,8 +78,21 @@ class BoundedHashVerifier:
 
     def __init__(self, workers: int) -> None:
         """Create a lazy thread pool and one reservation per allowed hash operation."""
-        self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="apm-auth")
+        self._workers = workers
+        self._pool_lock = threading.Lock()
+        self._pool: ThreadPoolExecutor | None = ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="apm-auth"
+        )
         self._slots = threading.BoundedSemaphore(workers)
+
+    def _executor(self) -> ThreadPoolExecutor:
+        """Return the active pool, recreating it lazily after an ASGI lifespan restart."""
+        with self._pool_lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(
+                    max_workers=self._workers, thread_name_prefix="apm-auth"
+                )
+            return self._pool
 
     async def verify(self, function: Callable[[str, str], bool], encoded: str, secret: str) -> bool:
         """Keep a slot until its actual thread exits, including cancelled HTTP requests."""
@@ -87,7 +103,7 @@ class BoundedHashVerifier:
         if not self._slots.acquire(blocking=False):
             raise _busy()
         try:
-            future = self._pool.submit(function)
+            future = self._executor().submit(function)
         except BaseException:
             self._slots.release()
             raise
@@ -96,7 +112,10 @@ class BoundedHashVerifier:
 
     def close(self) -> None:
         """Stop accepting new work; running hashes finish without blocking the event loop."""
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._pool_lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=False, cancel_futures=True)
 
 
 AUTH_ATTEMPTS = AuthAttemptBudget(AUTH_ATTEMPTS_PER_SECOND, AUTH_ATTEMPT_BURST)

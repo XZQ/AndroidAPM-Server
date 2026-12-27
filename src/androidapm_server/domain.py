@@ -53,9 +53,7 @@ class IdentityQuality(StrEnum):
     OCCURRENCE_BOUND = "OCCURRENCE_BOUND"
     BATCH_DECLARED = "BATCH_DECLARED"
     REQUEST_DECLARED = "REQUEST_DECLARED"
-    HOST_CONTEXT = "HOST_CONTEXT"
     ABSENT = "ABSENT"
-    INVALID = "INVALID"
 
 
 class NativeFrameIdentity(BaseModel):
@@ -72,9 +70,16 @@ class NativeFrameIdentity(BaseModel):
     @field_validator("abi", "module_build_id", "module_name")
     @classmethod
     def validate_identity(cls, value: str) -> str:
-        """Require a non-empty bounded native build identifier."""
-        if not value or value != value.strip() or len(value.encode("utf-8")) > MAX_IDENTIFIER_BYTES:
-            raise ValueError("native frame identity must contain 1-256 trimmed UTF-8 bytes")
+        """Require a non-empty bounded printable native build identifier."""
+        if (
+            not value
+            or value != value.strip()
+            or len(value.encode("utf-8")) > MAX_IDENTIFIER_BYTES
+            or any(ord(character) < 0x20 or ord(character) == 0x7F for character in value)
+        ):
+            raise ValueError(
+                "native frame identity must contain 1-256 trimmed printable UTF-8 bytes"
+            )
         return value
 
 

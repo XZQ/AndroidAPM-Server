@@ -189,10 +189,30 @@ def test_ipv6_literal_public_host_is_accepted() -> None:
 
 def test_bare_label_and_invalid_ip_hosts_are_rejected() -> None:
     config = load("check_production_config")
-    for host in ("intranet", "2001:db8:::1"):
+    for host in (
+        "intranet",
+        "2001:db8:::1",
+        "127.0.0.1",
+        "::1",
+        "0.0.0.0",  # noqa: S104 - verifying unspecified IP is rejected as public host.
+        "169.254.1.1",
+    ):
         values = valid_configuration()
         values["APM_DOMAIN"] = host
         assert any("APM_DOMAIN" in failure for failure in config.validate(values)), host
+
+
+def test_opt_in_otlp_metrics_and_traces_endpoints_are_validated_when_enabled() -> None:
+    config = load("check_production_config")
+    values = valid_configuration()
+    values["APM_OTLP_METRICS_ENABLED"] = "true"
+    values["APM_OTLP_TRACES_ENABLED"] = "true"
+    failures = config.validate(values)
+    assert any("APM_OTLP_METRICS_ENDPOINT" in failure for failure in failures)
+    assert any("APM_OTLP_TRACES_ENDPOINT" in failure for failure in failures)
+    values["APM_OTLP_METRICS_ENDPOINT"] = "https://otlp.signoz.internal/v1/metrics"
+    values["APM_OTLP_TRACES_ENDPOINT"] = "https://otlp.signoz.internal/v1/traces"
+    assert config.validate(values) == []
 
 
 def test_weak_keys_and_insecure_cookies_are_rejected() -> None:
@@ -274,6 +294,25 @@ def test_secret_scan_flags_real_keys_but_not_fixtures_or_placeholders() -> None:
     assert (
         secrets.findings(
             'APM_INSTALLATION_HMAC_KEYS_JSON={"v1":"replace-with-base64-32-byte-secret"}'
+        )
+        == []
+    )
+    assert "assigned secret value" in secrets.findings(
+        "SIGNOZ_API_KEY=real-signoz-service-account-token-123"
+    )
+    assert secrets.findings('SIGNOZ_API_KEY="<service-account-key>"') == []
+    assert "assigned secret JSON config" in secrets.findings(
+        'APM_OTLP_HEADERS_JSON={"Authorization":"Bearer super-secret-otlp-token"}'
+    )
+    assert secrets.findings("APM_OTLP_HEADERS_JSON={}") == []
+    assert "assigned secret JSON config" in secrets.findings(
+        'APM_NOTIFICATION_CHANNELS_JSON={"ops":{"url":"https://hooks.prod.internal/a",'
+        '"headers":{"Authorization":"Bearer real-webhook-secret"}}}'
+    )
+    assert (
+        secrets.findings(
+            'APM_NOTIFICATION_CHANNELS_JSON={"ops":{"url":"https://your-notification-service'
+            '.example/alerts","headers":{"Authorization":"configured-in-local-environment"}}}'
         )
         == []
     )

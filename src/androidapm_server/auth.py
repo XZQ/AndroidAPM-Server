@@ -18,6 +18,7 @@ from androidapm_server.auth_budget import (
 )
 from androidapm_server.db.models import IngestKey, Tenant
 from androidapm_server.errors import ApiError
+from androidapm_server.timeutil import as_utc
 
 KEY_PREFIX = "apm1"
 KEY_SEPARATOR = "_"
@@ -71,7 +72,7 @@ def parse_prefixed_bearer(authorization: str | None, prefix: str) -> tuple[str, 
     return parts[1], parts[2]
 
 
-def parse_bearer_token(authorization: str | None) -> tuple[str, str]:
+def _parse_bearer_token(authorization: str | None) -> tuple[str, str]:
     """Parse a strict Bearer credential and return its lookup id and secret."""
     parsed = parse_prefixed_bearer(authorization, KEY_PREFIX)
     if parsed is None:
@@ -87,7 +88,7 @@ async def authenticate_ingest_key(
 ) -> Principal:
     """Verify a stored ingest key and enforce its app/environment scope."""
     AUTH_ATTEMPTS.consume()
-    key_id, secret = parse_bearer_token(authorization)
+    key_id, secret = _parse_bearer_token(authorization)
     result = await session.execute(
         select(IngestKey, Tenant)
         .join(Tenant, Tenant.id == IngestKey.tenant_id)
@@ -105,9 +106,7 @@ async def authenticate_ingest_key(
         raise _invalid_credential() from error
 
     now = datetime.now(UTC)
-    expires_at = ingest_key.expires_at
-    if expires_at is not None and expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=UTC)
+    expires_at = as_utc(ingest_key.expires_at) if ingest_key.expires_at is not None else None
     if (
         not ingest_key.active
         or ingest_key.revoked_at is not None

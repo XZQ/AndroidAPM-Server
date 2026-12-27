@@ -31,6 +31,8 @@ from androidapm_server.constants import (
     EVIDENCE_EXPIRED,
     EVIDENCE_MISSING,
     EVIDENCE_RETENTION_UNKNOWN,
+    HOST_INTEGRATION_EVENT,
+    SESSION_START_EVENT,
 )
 from androidapm_server.db.models import InboxEvent, ReleaseDecision
 from androidapm_server.domain import IdentityQuality
@@ -49,13 +51,11 @@ CAPTURE_CAPABILITY_COLUMNS = (
 class QueryFact:
     """Low-cardinality event facts safe for bounded in-process aggregation."""
 
-    id: int
-    event_id: str
     app_version: str | None
     release_identity_quality: str
     installation_hmac: str | None
     occurrence_timestamp_ms: int
-    received_at: datetime
+    received_at: datetime | None
     incident_fingerprint: str | None
     schema_version: str
     protocol: str
@@ -128,13 +128,13 @@ async def summarize_host_integrations(
             *scope,
             occurrence_bound,
             session_bound,
-            InboxEvent.payload_json["module"].as_string() == "core",
-            InboxEvent.payload_json["name"].as_string() == "session_start",
+            InboxEvent.payload_json["module"].as_string() == SESSION_START_EVENT[0],
+            InboxEvent.payload_json["name"].as_string() == SESSION_START_EVENT[1],
             sql_cast(registered["session_schema_version"].as_string(), BigInteger) == 1,
             sql_cast(registered["session_count"].as_string(), BigInteger) == 1,
         )
         .distinct()
-        .subquery()
+        .cte("started_sessions")
     )
     point = sql_cast(registered["integration_point"].as_string(), BigInteger)
     state = sql_cast(registered["integration_state"].as_string(), BigInteger)
@@ -142,14 +142,24 @@ async def summarize_host_integrations(
         *scope,
         occurrence_bound,
         session_bound,
-        InboxEvent.payload_json["module"].as_string() == "core",
-        InboxEvent.payload_json["name"].as_string() == "host_integration",
+        InboxEvent.payload_json["module"].as_string() == HOST_INTEGRATION_EVENT[0],
+        InboxEvent.payload_json["name"].as_string() == HOST_INTEGRATION_EVENT[1],
     )
-    invalid_reports = (
+    summary_counts = (
         await _execute_bounded(
-            session, select(func.count()).where(*reports, or_(point.is_(None), state.is_(None)))
+            session,
+            select(
+                select(func.count()).select_from(started).scalar_subquery(),
+                select(func.count())
+                .where(*reports, or_(point.is_(None), state.is_(None)))
+                .scalar_subquery(),
+            ),
         )
-    ).scalar_one()
+    ).one()
+    started_sessions = int(summary_counts[0] or 0)
+    invalid_reports = int(summary_counts[1] or 0)
+    if started_sessions == 0:
+        return [], 0, invalid_reports
     candidates = (
         select(
             InboxEvent.id.label("id"),
@@ -199,14 +209,11 @@ async def summarize_host_integrations(
             .group_by(ranked.c.point, ranked.c.state),
         )
     ).all()
-    started_sessions = (
-        await _execute_bounded(session, select(func.count()).select_from(started))
-    ).scalar_one()
     counts = [
         HostIntegrationStateCount(int(row[0]), int(row[1]), int(row[2]), int(row[3]))
         for row in rows
     ]
-    return counts, int(started_sessions), int(invalid_reports)
+    return counts, started_sessions, invalid_reports
 
 
 async def resolve_issue_fingerprint(
@@ -263,6 +270,7 @@ async def load_window_facts(
     include_envelope_dims: bool = True,
     include_fingerprint: bool = True,
     include_capture_capability: bool = False,
+    include_late_and_sdk: bool = True,
 ) -> list[QueryFact]:
     """Reduce filtered events in SQL; project only the dimensions required by the caller."""
     registered = InboxEvent.normalized_json["registered_fields"]
@@ -291,10 +299,14 @@ async def load_window_facts(
         InboxEvent.installation_hmac_key_version.label("installation_hmac_key_version"),
         InboxEvent.payload_json["module"].as_string().label("module"),
         InboxEvent.payload_json["name"].as_string().label("name"),
-        valid_health.label("sdk_health_valid"),
-        late.label("late"),
     ]
     static_selects: list[Any] = []
+    if include_late_and_sdk:
+        dimensions.extend([valid_health.label("sdk_health_valid"), late.label("late")])
+    else:
+        static_selects.extend(
+            [literal(None).label("sdk_health_valid"), literal(False).label("late")]
+        )
     if include_capture_capability:
         dimensions.extend(
             _normalized_json_bool(registered[name], dialect).label(label)
@@ -318,8 +330,8 @@ async def load_window_facts(
                 case(
                     (
                         and_(
-                            InboxEvent.payload_json["module"].as_string() == "core",
-                            InboxEvent.payload_json["name"].as_string() == "session_start",
+                            InboxEvent.payload_json["module"].as_string() == SESSION_START_EVENT[0],
+                            InboxEvent.payload_json["name"].as_string() == SESSION_START_EVENT[1],
                             sql_cast(
                                 InboxEvent.normalized_json["registered_fields"][
                                     "session_schema_version"
@@ -438,18 +450,32 @@ async def load_window_facts(
         predicates.append(InboxEvent.app_version.in_(release_versions))
     if fingerprint is not None:
         predicates.append(InboxEvent.incident_fingerprint == fingerprint)
+    aggregates: list[Any] = [
+        func.min(InboxEvent.occurrence_timestamp_ms).label("occurrence_timestamp_ms"),
+        func.max(InboxEvent.occurrence_timestamp_ms).label("last_occurrence_timestamp_ms"),
+        func.count().label("weight"),
+    ]
+    if include_late_and_sdk:
+        aggregates.extend(
+            [
+                func.max(InboxEvent.received_at).label("received_at"),
+                func.max(drops).label("sdk_drop_count"),
+                func.max(rate).label("sdk_drop_rate"),
+            ]
+        )
+    else:
+        static_selects.extend(
+            [
+                literal(None).label("received_at"),
+                literal(None).label("sdk_drop_count"),
+                literal(None).label("sdk_drop_rate"),
+            ]
+        )
     statement = (
         select(
             *dimensions,
             *static_selects,
-            func.min(InboxEvent.id).label("id"),
-            func.min(InboxEvent.event_id).label("event_id"),
-            func.min(InboxEvent.occurrence_timestamp_ms).label("occurrence_timestamp_ms"),
-            func.max(InboxEvent.occurrence_timestamp_ms).label("last_occurrence_timestamp_ms"),
-            func.max(InboxEvent.received_at).label("received_at"),
-            func.max(drops).label("sdk_drop_count"),
-            func.max(rate).label("sdk_drop_rate"),
-            func.count().label("weight"),
+            *aggregates,
         )
         .where(*predicates)
         .group_by(*dimensions)
@@ -462,16 +488,20 @@ async def load_window_facts(
     return [_fact_from_mapping(row) for row in rows]
 
 
-async def enforce_release_discovery_budget(
+async def list_discovered_releases(
     session: AsyncSession,
     principal: QueryPrincipal,
     from_ms: int,
     to_ms: int,
     max_rows: int,
-) -> None:
-    """Reject release discovery windows with more eligible events than the scan budget."""
+    limit: int,
+) -> list[tuple[str, int]]:
+    """Return bounded release versions ordered by latest occurrence time in a single scan."""
     bounded = (
-        select(InboxEvent.id)
+        select(
+            InboxEvent.app_version.label("app_version"),
+            InboxEvent.occurrence_timestamp_ms.label("occurrence_timestamp_ms"),
+        )
         .where(
             InboxEvent.tenant_id == principal.tenant_id,
             InboxEvent.app_id == principal.app_id,
@@ -484,38 +514,15 @@ async def enforce_release_discovery_budget(
         .limit(max_rows + 1)
         .subquery()
     )
-    count = (await _execute_bounded(session, select(func.count()).select_from(bounded))).scalar()
-    if (count or 0) > max_rows:
-        raise _query_budget_exceeded(max_rows)
-
-
-async def list_discovered_releases(
-    session: AsyncSession,
-    principal: QueryPrincipal,
-    from_ms: int,
-    to_ms: int,
-    max_rows: int,
-    limit: int,
-) -> list[tuple[str, int]]:
-    """Return bounded release versions ordered by latest occurrence time."""
-    await enforce_release_discovery_budget(session, principal, from_ms, to_ms, max_rows)
     statement = (
-        select(InboxEvent.app_version, func.count())
-        .where(
-            InboxEvent.tenant_id == principal.tenant_id,
-            InboxEvent.app_id == principal.app_id,
-            InboxEvent.environment == principal.environment,
-            InboxEvent.app_version.is_not(None),
-            InboxEvent.app_version != "",
-            InboxEvent.occurrence_timestamp_ms >= from_ms,
-            InboxEvent.occurrence_timestamp_ms < to_ms,
-        )
-        .group_by(InboxEvent.app_version)
-        .order_by(func.max(InboxEvent.occurrence_timestamp_ms).desc())
-        .limit(limit)
+        select(bounded.c.app_version, func.count())
+        .group_by(bounded.c.app_version)
+        .order_by(func.max(bounded.c.occurrence_timestamp_ms).desc())
     )
-    rows = await _execute_bounded(session, statement)
-    return [(row[0] or "", int(row[1])) for row in rows.all()]
+    rows = (await _execute_bounded(session, statement)).all()
+    if sum(int(row[1]) for row in rows) > max_rows:
+        raise _query_budget_exceeded(max_rows)
+    return [(row[0] or "", int(row[1])) for row in rows[:limit]]
 
 
 async def list_scoped_events(
@@ -572,23 +579,60 @@ async def list_trace_linked_events(
     release_version: str | None,
     trace_id: str,
     limit: int,
+    *,
+    max_scan_rows: int | None = None,
 ) -> tuple[list[InboxEvent], bool]:
     """Return the newest non-span events that declare this exact trace identity."""
-    statement: Select[tuple[InboxEvent]] = (
-        select(InboxEvent)
-        .options(selectinload(InboxEvent.symbolization_job))
-        .where(
-            *_scope_window_predicates(principal, from_ms, to_ms),
-            InboxEvent.payload_json["module"].as_string() != "trace",
-            func.lower(InboxEvent.payload_json["fields"]["traceId"].as_string()) == trace_id,
-        )
-        .order_by(InboxEvent.occurrence_timestamp_ms.desc(), InboxEvent.id.desc())
-        .limit(limit + 1)
-    )
+    base_predicates: list[Any] = list(_scope_window_predicates(principal, from_ms, to_ms))
     if release_version is not None:
-        statement = statement.where(InboxEvent.app_version == release_version)
+        base_predicates.append(InboxEvent.app_version == release_version)
+    truncated_by_scan = False
+    if max_scan_rows is not None:
+        # Cap the window scan to the newest max_scan_rows events before inspecting JSON fields
+        # so wide 31-day trace queries stay bounded alongside other query-plane endpoints.
+        candidate_ids = (
+            select(InboxEvent.id)
+            .where(*base_predicates)
+            .order_by(InboxEvent.occurrence_timestamp_ms.desc(), InboxEvent.id.desc())
+            .limit(max_scan_rows + 1)
+            .subquery()
+        )
+        scanned = (
+            await _execute_bounded(session, select(func.count()).select_from(candidate_ids))
+        ).scalar_one()
+        truncated_by_scan = int(scanned) > max_scan_rows
+        bounded_ids = (
+            select(InboxEvent.id)
+            .where(*base_predicates)
+            .order_by(InboxEvent.occurrence_timestamp_ms.desc(), InboxEvent.id.desc())
+            .limit(max_scan_rows)
+            .subquery()
+        )
+        statement: Select[tuple[InboxEvent]] = (
+            select(InboxEvent)
+            .options(selectinload(InboxEvent.symbolization_job))
+            .join(bounded_ids, InboxEvent.id == bounded_ids.c.id)
+            .where(
+                InboxEvent.payload_json["module"].as_string() != "trace",
+                func.lower(InboxEvent.payload_json["fields"]["traceId"].as_string()) == trace_id,
+            )
+            .order_by(InboxEvent.occurrence_timestamp_ms.desc(), InboxEvent.id.desc())
+            .limit(limit + 1)
+        )
+    else:
+        statement = (
+            select(InboxEvent)
+            .options(selectinload(InboxEvent.symbolization_job))
+            .where(
+                *base_predicates,
+                InboxEvent.payload_json["module"].as_string() != "trace",
+                func.lower(InboxEvent.payload_json["fields"]["traceId"].as_string()) == trace_id,
+            )
+            .order_by(InboxEvent.occurrence_timestamp_ms.desc(), InboxEvent.id.desc())
+            .limit(limit + 1)
+        )
     events = list((await _execute_bounded(session, statement)).scalars().all())
-    has_more = len(events) > limit
+    has_more = len(events) > limit or truncated_by_scan
     return events[:limit], has_more
 
 
@@ -652,11 +696,9 @@ def _scope_window_predicates(
 def _fact_from_mapping(row: RowMapping) -> QueryFact:
     """Convert one SQLAlchemy mapping into the stable query-fact structure."""
     return QueryFact(
-        id=cast(int, row["id"]),
         weight=cast(int, row["weight"]),
         last_occurrence_timestamp_ms=cast(int, row["last_occurrence_timestamp_ms"]),
         late=cast(bool, row["late"]),
-        event_id=cast(str, row["event_id"]),
         app_version=cast(str | None, row["app_version"]),
         release_identity_quality=cast(str, row["release_identity_quality"]),
         installation_hmac=cast(str | None, row["installation_hmac"]),
@@ -668,7 +710,7 @@ def _fact_from_mapping(row: RowMapping) -> QueryFact:
         device_model=cast(str | None, row["device_model"]),
         os_version=cast(str | None, row["os_version"]),
         occurrence_timestamp_ms=cast(int, row["occurrence_timestamp_ms"]),
-        received_at=cast(datetime, row["received_at"]),
+        received_at=cast(datetime | None, row["received_at"]),
         incident_fingerprint=cast(str | None, row["incident_fingerprint"]),
         schema_version=cast(str, row["schema_version"]),
         protocol=cast(str, row["protocol"]),

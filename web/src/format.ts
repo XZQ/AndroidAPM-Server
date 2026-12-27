@@ -70,7 +70,7 @@ export function formatMetric(metric: MetricResult, kind: "count" | "ratio" = "co
   return formatInteger(metric.value);
 }
 
-export function formatInteger(value: number): string {
+function formatInteger(value: number): string {
   return NUMBER_FORMAT.format(value);
 }
 

@@ -120,7 +120,11 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $resolvedClient "apm-sample-app/build.gradle.kts"))) {
             throw "ClientRepo must be the AndroidAPM repository"
         }
-        Copy-Item -LiteralPath (Join-Path $localRoot "apm-collector.properties") -Destination (Join-Path $resolvedClient "apm-collector.properties")
+        $collectorProperties = Join-Path $localRoot "apm-collector.properties"
+        if (-not (Test-Path -LiteralPath $collectorProperties)) {
+            throw "Missing $collectorProperties; rerun without -SkipSeed to generate local debug credentials."
+        }
+        Copy-Item -LiteralPath $collectorProperties -Destination (Join-Path $resolvedClient "apm-collector.properties")
         Write-Host "Prepared ignored Android debug configuration. Run adb reverse tcp:8080 tcp:8080 before launching the sample."
     }
     if ($PrepareOnly) { return }

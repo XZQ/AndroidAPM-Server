@@ -20,7 +20,9 @@ from androidapm_server.constants import (
     ARTIFACT_TYPE_NATIVE_ELF,
     INBOX_STATUS_AWAITING_SYMBOLS,
     INBOX_STATUS_PENDING,
+    JAVA_CRASH_EVENT,
     MAX_EXPORT_ERROR_LENGTH,
+    NATIVE_CRASH_EVENT,
     SYMBOL_JOB_JAVA,
     SYMBOL_JOB_NATIVE,
     SYMBOL_STATUS_DISABLED,
@@ -31,6 +33,7 @@ from androidapm_server.constants import (
     SYMBOL_STATUS_PROCESSING,
     SYMBOL_STATUS_SYMBOLIZED,
     SYMBOL_STATUS_SYMBOLS_MISSING,
+    TOMBSTONE_CRASH_EVENT,
 )
 from androidapm_server.db.leases import lease_claim_time, lease_write_time
 from androidapm_server.db.models import InboxEvent, SymbolArtifact, SymbolizationJob, utc_now
@@ -42,14 +45,15 @@ from androidapm_server.symbolization import (
 )
 from androidapm_server.timeutil import as_utc
 
-JAVA_CRASH_NAMES = frozenset({"java_crash"})
-NATIVE_CRASH_NAMES = frozenset({"native_crash", "tombstone_crash"})
+JAVA_CRASH_EVENTS = frozenset({JAVA_CRASH_EVENT})
+NATIVE_CRASH_EVENTS = frozenset({NATIVE_CRASH_EVENT, TOMBSTONE_CRASH_EVENT})
 MAX_SYMBOL_BACKOFF_SECONDS = 300
 SYMBOL_ARTIFACT_RECHECK_SECONDS = 60
 SYMBOL_ARTIFACT_RECHECK_ESCALATION_SECONDS = 3_600
 SYMBOL_ARTIFACT_RECHECK_MAX_SECONDS = 3_600
 SYMBOL_ARTIFACT_RECHECK_MAX_ESCALATIONS = 16
 REQUEUE_WAKE_PAGE_SIZE = 500
+ENQUEUE_CHUNK_SIZE = 500
 
 
 async def enqueue_symbolization_jobs(
@@ -106,30 +110,33 @@ async def enqueue_symbolization_jobs(
     if not values:
         return 0
     dialect = session.bind.dialect.name if session.bind is not None else ""
-    if dialect == "postgresql":
-        statement = (
-            postgresql_insert(SymbolizationJob)
-            .values(values)
-            .on_conflict_do_nothing(index_elements=["inbox_event_id"])
-            .returning(SymbolizationJob.inbox_event_id)
-        )
-    elif dialect == "sqlite":
-        statement = (
-            sqlite_insert(SymbolizationJob)
-            .values(values)
-            .on_conflict_do_nothing(index_elements=["inbox_event_id"])
-            .returning(SymbolizationJob.inbox_event_id)
-        )
-    else:
+    if dialect not in {"postgresql", "sqlite"}:
         raise RuntimeError(f"Unsupported database dialect: {dialect}")
-    inserted_waiting = set((await session.execute(statement)).scalars().all()) & set(
-        waiting_inbox_ids
-    )
-    if inserted_waiting:
+    inserted_ids: set[int] = set()
+    for offset in range(0, len(values), ENQUEUE_CHUNK_SIZE):
+        chunk = values[offset : offset + ENQUEUE_CHUNK_SIZE]
+        if dialect == "postgresql":
+            statement = (
+                postgresql_insert(SymbolizationJob)
+                .values(chunk)
+                .on_conflict_do_nothing(index_elements=["inbox_event_id"])
+                .returning(SymbolizationJob.inbox_event_id)
+            )
+        else:
+            statement = (
+                sqlite_insert(SymbolizationJob)
+                .values(chunk)
+                .on_conflict_do_nothing(index_elements=["inbox_event_id"])
+                .returning(SymbolizationJob.inbox_event_id)
+            )
+        inserted_ids.update((await session.execute(statement)).scalars().all())
+    inserted_waiting = sorted(inserted_ids & set(waiting_inbox_ids))
+    for offset in range(0, len(inserted_waiting), ENQUEUE_CHUNK_SIZE):
+        id_chunk = inserted_waiting[offset : offset + ENQUEUE_CHUNK_SIZE]
         await session.execute(
             update(InboxEvent)
             .where(
-                InboxEvent.id.in_(inserted_waiting),
+                InboxEvent.id.in_(id_chunk),
                 InboxEvent.status == INBOX_STATUS_PENDING,
             )
             .values(status=INBOX_STATUS_AWAITING_SYMBOLS)
@@ -447,6 +454,7 @@ async def mark_symbolization_failed(
     )
     if not result.rowcount:  # type: ignore[attr-defined]
         return False
+    job.status = SYMBOL_STATUS_PENDING if should_retry else SYMBOL_STATUS_FAILED
     job.attempt_count = stored_attempts
     if not should_retry:
         await _release_inbox(session, job.inbox_event_id)
@@ -460,66 +468,86 @@ async def requeue_matching_missing_jobs(session: AsyncSession, identity: Artifac
         if identity.artifact_type == ARTIFACT_TYPE_JAVA_MAPPING
         else SYMBOL_JOB_NATIVE
     )
-    matched_ids: list[int] = []
+    if not (identity.version_code and identity.app_build and identity.variant):
+        return 0
+    if job_type == SYMBOL_JOB_JAVA and (identity.abi or identity.build_id):
+        return 0
+    changed = 0
     cursor = 0
-    # Page through the parked set: an upload must not load every missing job and its
-    # inbox row into memory at once.
+    now = utc_now()
+    # Page and update in bounded chunks without loading full raw/normalized JSON blobs.
     while True:
-        jobs = list(
-            (
-                await session.scalars(
-                    select(SymbolizationJob)
-                    .join(InboxEvent, InboxEvent.id == SymbolizationJob.inbox_event_id)
-                    .options(selectinload(SymbolizationJob.inbox_event))
-                    .where(
-                        SymbolizationJob.status == SYMBOL_STATUS_SYMBOLS_MISSING,
-                        SymbolizationJob.job_type == job_type,
-                        SymbolizationJob.tenant_id == identity.tenant_id,
-                        InboxEvent.app_id == identity.app_id,
-                        InboxEvent.version_code == identity.version_code,
-                        InboxEvent.app_build == identity.app_build,
-                        InboxEvent.variant == identity.variant,
-                        SymbolizationJob.id > cursor,
+        base_filters = (
+            SymbolizationJob.status == SYMBOL_STATUS_SYMBOLS_MISSING,
+            SymbolizationJob.job_type == job_type,
+            SymbolizationJob.tenant_id == identity.tenant_id,
+            InboxEvent.app_id == identity.app_id,
+            InboxEvent.release_identity_quality == IdentityQuality.OCCURRENCE_BOUND.value,
+            InboxEvent.version_code == identity.version_code,
+            InboxEvent.app_build == identity.app_build,
+            InboxEvent.variant == identity.variant,
+            SymbolizationJob.id > cursor,
+        )
+        if job_type == SYMBOL_JOB_JAVA:
+            java_rows = list(
+                (
+                    await session.scalars(
+                        select(SymbolizationJob.id)
+                        .join(InboxEvent, InboxEvent.id == SymbolizationJob.inbox_event_id)
+                        .where(*base_filters)
+                        .order_by(SymbolizationJob.id)
+                        .limit(REQUEUE_WAKE_PAGE_SIZE)
                     )
+                ).all()
+            )
+            if not java_rows:
+                break
+            page_matched_ids = java_rows
+            page_len = len(java_rows)
+            cursor = java_rows[-1]
+        else:
+            native_rows = (
+                await session.execute(
+                    select(SymbolizationJob.id, InboxEvent.native_identity_json)
+                    .join(InboxEvent, InboxEvent.id == SymbolizationJob.inbox_event_id)
+                    .where(*base_filters)
                     .order_by(SymbolizationJob.id)
                     .limit(REQUEUE_WAKE_PAGE_SIZE)
                 )
             ).all()
-        )
-        for job in jobs:
-            matches = (
-                artifact_identity_for_job(job) == identity
-                if job_type == SYMBOL_JOB_JAVA
-                else any(
+            if not native_rows:
+                break
+            page_matched_ids = [
+                job_id
+                for job_id, frames in native_rows
+                if any(
                     frame.get("abi") == identity.abi
                     and str(frame.get("module_build_id", "")).lower() == identity.build_id
-                    for frame in job.inbox_event.native_identity_json
+                    for frame in (frames or ())
+                )
+            ]
+            page_len = len(native_rows)
+            cursor = native_rows[-1][0]
+        if page_matched_ids:
+            result = await session.execute(
+                update(SymbolizationJob)
+                .where(
+                    SymbolizationJob.id.in_(page_matched_ids),
+                    SymbolizationJob.status == SYMBOL_STATUS_SYMBOLS_MISSING,
+                )
+                .values(
+                    status=SYMBOL_STATUS_PENDING,
+                    next_attempt_at=now,
+                    updated_at=now,
+                    last_error_code=None,
+                    last_error_message=None,
                 )
             )
-            if matches:
-                matched_ids.append(job.id)
-        if len(jobs) < REQUEUE_WAKE_PAGE_SIZE:
+            changed += int(result.rowcount)  # type: ignore[attr-defined]
+        if page_len < REQUEUE_WAKE_PAGE_SIZE:
             break
-        cursor = jobs[-1].id
-    if not matched_ids:
-        return 0
-    now = utc_now()
-    result = await session.execute(
-        update(SymbolizationJob)
-        .where(
-            SymbolizationJob.id.in_(matched_ids),
-            SymbolizationJob.status == SYMBOL_STATUS_SYMBOLS_MISSING,
-        )
-        .values(
-            status=SYMBOL_STATUS_PENDING,
-            next_attempt_at=now,
-            updated_at=now,
-            last_error_code=None,
-            last_error_message=None,
-        )
-    )
-    changed = int(result.rowcount)  # type: ignore[attr-defined]
-    await session.flush()
+    if changed:
+        await session.flush()
     return changed
 
 
@@ -537,11 +565,10 @@ async def _release_inbox(session: AsyncSession, inbox_event_id: int) -> None:
 
 def _job_type(event: ApmEvent) -> str | None:
     """Map only source-reviewed crash event names to symbolization job types."""
-    if event.module != "crash":
-        return None
-    if event.name in JAVA_CRASH_NAMES:
+    event_key = (event.module, event.name)
+    if event_key in JAVA_CRASH_EVENTS:
         return SYMBOL_JOB_JAVA
-    if event.name in NATIVE_CRASH_NAMES:
+    if event_key in NATIVE_CRASH_EVENTS:
         return SYMBOL_JOB_NATIVE
     return None
 

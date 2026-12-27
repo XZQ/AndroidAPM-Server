@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -18,6 +18,7 @@ from androidapm_server.errors import ApiError
 from androidapm_server.performance import percentile
 from androidapm_server.query import EventSummary, QueryModel, QueryScope, QueryWindow, scope_for
 from androidapm_server.query_auth import QueryPrincipal
+from androidapm_server.timeutil import as_utc
 from androidapm_server.trace_context import valid_span_id, valid_trace_id
 
 INTEGER_PATTERN = re.compile(r"^(0|[1-9][0-9]*)$")
@@ -145,8 +146,7 @@ def parse_span(
             timing_state = "AVAILABLE"
     else:
         start, end = None, None
-    if received_at.tzinfo is None:
-        received_at = received_at.replace(tzinfo=UTC)
+    received_at = as_utc(received_at)
     name = payload.get("name")
     return SpanObservation(
         event_id=event_id,

@@ -81,8 +81,10 @@ jobs:
       - name: Migrate PostgreSQL
         run: |
           uv run alembic upgrade head
+          uv run alembic check
           uv run alembic downgrade base
           uv run alembic upgrade head
+          uv run alembic check
       - name: Tests and coverage
         run: |
           uv run pytest --cov=androidapm_server --cov-report=term --cov-fail-under=70

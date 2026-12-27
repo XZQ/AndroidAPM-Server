@@ -23,8 +23,6 @@ TIME = int(NOW.timestamp() * 1000)
 def fact(**changes: object) -> QueryFact:
     """Create a complete SDK sample from an occurrence-bound installation."""
     base = QueryFact(
-        id=1,
-        event_id="sample",
         app_version="new",
         release_identity_quality="OCCURRENCE_BOUND",
         installation_hmac="installation-a",
@@ -328,7 +326,7 @@ def test_ratio_requires_all_quality_gates(case: str, reason: str) -> None:
     elif case == "late":
         facts = [fact(received_at=NOW + timedelta(hours=1))]
     elif case == "coverage":
-        facts.append(fact(id=2, module="crash", name="java_crash", installation_hmac="b"))
+        facts.append(fact(module="crash", name="java_crash", installation_hmac="b"))
     result = build_release_health(
         "r", PRINCIPAL, facts, "new", "old", TIME - 1, TIME + 1, 1000, 2 if case == "sample" else 1
     )
@@ -389,7 +387,6 @@ def test_rotated_hmac_does_not_double_count_or_compare_distinct_epochs(
     facts = [
         fact(),
         fact(
-            id=2,
             installation_hmac="rotated-same-installation",
             installation_hmac_key_version="v2",
             app_version="old" if different_release else "new",
@@ -410,7 +407,6 @@ def test_rotation_is_explicit_in_issue_distributions_trend_and_quality() -> None
     facts = [
         fact(module="crash", name="java_crash", incident_fingerprint="fp"),
         fact(
-            id=2,
             module="crash",
             name="java_crash",
             incident_fingerprint="fp",
@@ -434,9 +430,9 @@ def test_rotation_is_explicit_in_issue_distributions_trend_and_quality() -> None
 def test_native_and_tombstone_counts_stay_present_when_min_installations_gate_fails() -> None:
     """Exact native/tombstone counts must match java/anr semantics when ratio gates fail."""
     facts = [
-        fact(id=1, module="crash", name="native_crash", incident_fingerprint="nat-1"),
-        fact(id=2, module="crash", name="tombstone_crash", incident_fingerprint="tomb-1"),
-        fact(id=3, module="core", name="sdk_health", sdk_health_valid=True, sdk_drop_count=0),
+        fact(module="crash", name="native_crash", incident_fingerprint="nat-1"),
+        fact(module="crash", name="tombstone_crash", incident_fingerprint="tomb-1"),
+        fact(module="core", name="sdk_health", sdk_health_valid=True, sdk_drop_count=0),
     ]
     result = build_release_health(
         "r",
@@ -457,3 +453,40 @@ def test_native_and_tombstone_counts_stay_present_when_min_installations_gate_fa
     assert metrics.native_crash_events.value == 1
     assert metrics.native_tombstone_events.state == "PRESENT"
     assert metrics.native_tombstone_events.value == 1
+
+
+def test_host_integration_reports_unavailable_when_session_hmac_key_rotates() -> None:
+    """Cross-epoch session HMAC rotation must fail closed for host integration coverage."""
+    facts = [
+        fact(
+            session_identity_quality="OCCURRENCE_BOUND",
+            session_hmac="sess-1",
+            session_hmac_key_version="v1",
+            name="session_start",
+            session_start_valid=True,
+        ),
+        fact(
+            session_identity_quality="OCCURRENCE_BOUND",
+            session_hmac="sess-2",
+            session_hmac_key_version="v2",
+            name="host_integration",
+        ),
+    ]
+    quality = build_data_quality(
+        "r",
+        PRINCIPAL,
+        facts,
+        "new",
+        TIME - 1,
+        TIME + 1,
+        1_000,
+        host_state_counts=[HostIntegrationStateCount(0, 1, 1, TIME)],
+        started_sessions=1,
+        invalid_host_reports=0,
+    )
+    assert quality.host_integration_coverage.state == "UNAVAILABLE"
+    assert quality.host_integration_coverage.reason == "SESSION_KEY_ROTATION_BREAKS_CONTINUITY"
+    assert all(
+        item.state == "UNAVAILABLE" and item.reason == "SESSION_KEY_ROTATION_BREAKS_CONTINUITY"
+        for item in quality.host_integrations
+    )

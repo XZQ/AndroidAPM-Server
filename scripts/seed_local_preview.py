@@ -20,7 +20,7 @@ from androidapm_server.config import get_settings
 from androidapm_server.constants import INCIDENT_EVENTS
 from androidapm_server.db.inbox import insert_batch
 from androidapm_server.db.models import AuditLog, InboxEvent, IngestKey, QueryKey, Tenant
-from androidapm_server.db.session import get_session_factory
+from androidapm_server.db.session import close_engine, get_session_factory
 from androidapm_server.domain import (
     ApmEvent,
     EventKind,
@@ -99,8 +99,8 @@ async def seed_local_preview() -> tuple[str, str, int, int]:
                     requests_per_minute=600,
                     events_per_minute=30_000,
                 ),
-                _key_audit(query_id, "query_key.create", "query_key", expires_at),
-                _key_audit(ingest_id, "ingest_key.create", "ingest_key", expires_at),
+                _key_audit(query_id, "credential.create", "query_key", expires_at),
+                _key_audit(ingest_id, "credential.create", "ingest_key", expires_at),
             ]
         )
         await session.flush()
@@ -522,9 +522,17 @@ def _assert_local_database(environment: str, database_url: str) -> None:
         raise RuntimeError("local preview SQLite database must stay under .local") from error
 
 
+async def _run_seed() -> tuple[str, str, int, int]:
+    """Run preview seeding and dispose the async engine before the event loop exits."""
+    try:
+        return await seed_local_preview()
+    finally:
+        await close_engine()
+
+
 def main() -> None:
     """Seed the scenario and write development secrets only to ignored local files."""
-    query_key, ingest_key, inserted, compatibility_inserted = asyncio.run(seed_local_preview())
+    query_key, ingest_key, inserted, compatibility_inserted = asyncio.run(_run_seed())
     LOCAL_ROOT.mkdir(exist_ok=True)
     credentials_path = LOCAL_ROOT / "local-credentials.json"
     credentials_path.write_text(

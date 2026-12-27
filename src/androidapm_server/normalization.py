@@ -10,34 +10,35 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from androidapm_server.constants import (
+    ANR_EVENT,
+    APP_EXIT_EVENT,
     EVENT_FAMILIES,
     EVIDENCE_AVAILABLE,
     EVIDENCE_EXPIRED,
     INCIDENT_EVENTS,
+    JAVA_CRASH_EVENT,
     MAX_FUTURE_SKEW_SECONDS,
+    NATIVE_CRASH_EVENT,
     NORMALIZATION_VERSION,
     OTLP_INT64_MAX,
     OTLP_INT64_MIN,
+    TOMBSTONE_CRASH_EVENT,
 )
 from androidapm_server.domain import ApmEvent, NativeFrameIdentity
 from androidapm_server.performance_catalog import DIMENSION_FIELDS, PERFORMANCE_FIELDS
 
 FieldType = Literal["integer", "number", "boolean", "string"]
-Cardinality = Literal["low", "medium", "high", "sensitive"]
 
 
 @dataclass(frozen=True, slots=True)
 class FieldDefinition:
-    """One exact `(schema,module,name,field)` normalization contract."""
+    """One exact `(module,name,field)` normalization contract."""
 
-    schema_min: int
     module: str
     name: str
     field: str
     field_type: FieldType
     unit: str | None
-    cardinality: Cardinality
-    pii: bool
     indexed: bool
 
 
@@ -53,87 +54,52 @@ class NormalizationResult:
 
 
 FIELD_REGISTRY: tuple[FieldDefinition, ...] = (
-    FieldDefinition(
-        1, "crash", "java_crash", "exceptionClass", "string", None, "medium", False, True
-    ),
-    FieldDefinition(
-        1, "crash", "java_crash", "exceptionMessage", "string", None, "sensitive", True, False
-    ),
-    FieldDefinition(
-        1, "crash", "java_crash", "stackTrace", "string", None, "sensitive", True, False
-    ),
-    FieldDefinition(1, "crash", "java_crash", "threadName", "string", None, "medium", False, True),
-    FieldDefinition(1, "crash", "java_crash", "processName", "string", None, "medium", False, True),
-    FieldDefinition(1, "anr", "anr_detected", "anrSource", "string", None, "low", False, True),
-    FieldDefinition(1, "anr", "anr_detected", "anrCause", "string", None, "low", False, True),
-    FieldDefinition(1, "anr", "anr_detected", "processName", "string", None, "medium", False, True),
-    FieldDefinition(
-        1, "anr", "anr_detected", "mainThreadStack", "string", None, "sensitive", True, False
-    ),
-    FieldDefinition(
-        1, "anr", "anr_detected", "tracesContent", "string", None, "sensitive", True, False
-    ),
-    FieldDefinition(
-        1, "anr", "anr_detected", "stackSamples", "string", None, "sensitive", True, False
-    ),
-    FieldDefinition(
-        1, "crash", "app_exit", "exitTimestamp", "integer", "ms_epoch", "low", False, False
-    ),
-    FieldDefinition(1, "crash", "app_exit", "reasonCode", "integer", None, "low", False, True),
-    FieldDefinition(1, "crash", "app_exit", "reasonName", "string", None, "low", False, True),
-    FieldDefinition(1, "crash", "app_exit", "importance", "integer", None, "low", False, True),
-    FieldDefinition(
-        1, "crash", "app_exit", "description", "string", None, "sensitive", True, False
-    ),
-    FieldDefinition(1, "crash", "app_exit", "trace", "string", None, "sensitive", True, False),
+    FieldDefinition("crash", "java_crash", "exceptionClass", "string", None, True),
+    FieldDefinition("crash", "java_crash", "exceptionMessage", "string", None, False),
+    FieldDefinition("crash", "java_crash", "stackTrace", "string", None, False),
+    FieldDefinition("crash", "java_crash", "threadName", "string", None, True),
+    FieldDefinition("crash", "java_crash", "processName", "string", None, True),
+    FieldDefinition("anr", "anr_detected", "anrSource", "string", None, True),
+    FieldDefinition("anr", "anr_detected", "anrCause", "string", None, True),
+    FieldDefinition("anr", "anr_detected", "processName", "string", None, True),
+    FieldDefinition("anr", "anr_detected", "mainThreadStack", "string", None, False),
+    FieldDefinition("anr", "anr_detected", "tracesContent", "string", None, False),
+    FieldDefinition("anr", "anr_detected", "stackSamples", "string", None, False),
+    FieldDefinition("crash", "app_exit", "exitTimestamp", "integer", "ms_epoch", False),
+    FieldDefinition("crash", "app_exit", "reasonCode", "integer", None, True),
+    FieldDefinition("crash", "app_exit", "reasonName", "string", None, True),
+    FieldDefinition("crash", "app_exit", "importance", "integer", None, True),
+    FieldDefinition("crash", "app_exit", "description", "string", None, False),
+    FieldDefinition("crash", "app_exit", "trace", "string", None, False),
 )
 
 FIELD_REGISTRY += tuple(
-    FieldDefinition(
-        1, item.module, item.name, item.field, item.field_type, item.unit, "low", False, True
-    )
+    FieldDefinition(item.module, item.name, item.field, item.field_type, item.unit, True)
     for item in PERFORMANCE_FIELDS
 )
 FIELD_REGISTRY += tuple(
-    FieldDefinition(
-        1, item.module, item.name, item.field, item.field_type, None, "low", False, True
-    )
+    FieldDefinition(item.module, item.name, item.field, item.field_type, None, True)
     for item in DIMENSION_FIELDS
 )
 FIELD_REGISTRY += (
-    FieldDefinition(
-        1,
-        "core",
-        "session_start",
-        "session_schema_version",
-        "integer",
-        "version",
-        "low",
-        False,
-        True,
-    ),
-    FieldDefinition(
-        1, "core", "session_start", "session_count", "integer", "events", "low", False, True
-    ),
+    FieldDefinition("core", "session_start", "session_schema_version", "integer", "version", True),
+    FieldDefinition("core", "session_start", "session_count", "integer", "events", True),
 )
 FIELD_REGISTRY += tuple(
     FieldDefinition(
-        1,
         "crash",
         name,
         field,
         cast(FieldType, field_type),
         unit,
-        cast(Cardinality, cardinality),
-        pii,
         indexed,
     )
     for name in ("native_crash", "tombstone_crash")
-    for field, field_type, unit, cardinality, pii, indexed in (
-        ("signal", "integer", "events", "low", False, True),
-        ("signalName", "string", None, "low", False, False),
-        ("backtrace", "string", None, "sensitive", True, False),
-        ("faultAddr", "string", None, "sensitive", True, False),
+    for field, field_type, unit, indexed in (
+        ("signal", "integer", "events", True),
+        ("signalName", "string", None, False),
+        ("backtrace", "string", None, False),
+        ("faultAddr", "string", None, False),
     )
 )
 
@@ -150,8 +116,8 @@ for _definition in FIELD_REGISTRY:
     _REGISTRY_BY_EVENT[_key] = (*_REGISTRY_BY_EVENT.get(_key, ()), _definition)
 
 _STACK_FIELDS = {
-    ("crash", "java_crash"): ("stackTrace",),
-    ("anr", "anr_detected"): ("mainThreadStack", "stackSamples"),
+    JAVA_CRASH_EVENT: ("stackTrace",),
+    ANR_EVENT: ("mainThreadStack", "stackSamples"),
 }
 _ADDRESS_PATTERN = re.compile(r"(?:0x)?[0-9a-fA-F]{6,}")
 _LINE_NUMBER_PATTERN = re.compile(r":\d+\)")
@@ -248,7 +214,7 @@ def normalize_event(
 
     occurrence_timestamp_ms = event.timestamp
     timestamp_source = "event.timestamp"
-    if (event.module, event.name) == ("crash", "app_exit"):
+    if (event.module, event.name) == APP_EXIT_EVENT:
         candidate = registered_fields.get("exitTimestamp")
         if isinstance(candidate, int) and candidate > 0:
             occurrence_timestamp_ms = candidate
@@ -295,7 +261,7 @@ def _incident_fingerprint(
     event_key = (event.module, event.name)
     if event_key not in INCIDENT_EVENTS:
         return None
-    if event.name in {"native_crash", "tombstone_crash"}:
+    if event_key in {NATIVE_CRASH_EVENT, TOMBSTONE_CRASH_EVENT}:
         return _native_fingerprint(event, native_frames)
     evidence = next(
         (

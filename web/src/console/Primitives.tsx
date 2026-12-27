@@ -85,7 +85,7 @@ export function MetricTile({
   const shownDelta = delta == null
     ? null
     : kind === "ratio"
-      ? formatPercent(delta)
+      ? `${delta > 0 ? "+" : ""}${formatPercent(delta)}`
       : `${delta > 0 ? "+" : ""}${delta.toLocaleString("zh-CN")}`;
   return (
     <article className="console-metric">

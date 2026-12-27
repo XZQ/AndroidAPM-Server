@@ -20,17 +20,22 @@ import { shortId } from "./format";
 import type { QueryFilters, WebSession } from "./types";
 
 const THEME_KEY = "androidapm-console-theme";
-const FILTERS_KEY = "androidapm-console-filters";
+const FILTERS_KEY_PREFIX = "androidapm-console-filters";
 
 // Sanity bound for persisted filters only. The effective window policy is the server's
 // APM_QUERY_MAX_WINDOW_DAYS (configurable up to 366); the API rejects anything wider.
 const MAX_PERSISTED_WINDOW_MS = 366 * 86_400_000;
 
-/** Restores persisted filters, ignoring malformed or structurally stale payloads. */
-function restoreFilters(): QueryFilters {
+function filtersStorageKey(scope?: WebSession["scope"]): string {
+  if (!scope) return FILTERS_KEY_PREFIX;
+  return `${FILTERS_KEY_PREFIX}:${scope.tenantId}:${scope.appId}:${scope.environment}`;
+}
+
+/** Restores persisted filters for one fixed scope, ignoring malformed payloads. */
+function restoreFilters(scope?: WebSession["scope"]): QueryFilters {
   const fallback = defaultFilters();
   try {
-    const raw = localStorage.getItem(FILTERS_KEY);
+    const raw = localStorage.getItem(filtersStorageKey(scope));
     if (raw === null) return fallback;
     const parsed = JSON.parse(raw) as Partial<QueryFilters>;
     if (typeof parsed.newRelease !== "string" || typeof parsed.baselineRelease !== "string") {
@@ -49,11 +54,17 @@ function restoreFilters(): QueryFilters {
       parsed.fromMs > 0 &&
       parsed.toMs > parsed.fromMs &&
       parsed.toMs - parsed.fromMs <= MAX_PERSISTED_WINDOW_MS;
+    // Anchor restored relative windows to now so returning hours/days later does not
+    // silently query a frozen historical window while the topbar claims "最近 N 小时".
+    const durationMs = validWindow
+      ? (parsed.toMs as number) - (parsed.fromMs as number)
+      : fallback.toMs - fallback.fromMs;
+    const toMs = fallback.toMs;
     return {
       newRelease,
       baselineRelease,
-      fromMs: validWindow ? (parsed.fromMs as number) : fallback.fromMs,
-      toMs: validWindow ? (parsed.toMs as number) : fallback.toMs,
+      fromMs: toMs - durationMs,
+      toMs,
     };
   } catch {
     return fallback;
@@ -73,16 +84,30 @@ export default function App() {
   const [sessionLoading, setSessionLoading] = useState(true);
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
   const [dark, setDarkState] = useState(restoreTheme);
-  const [filters, setFilters] = useState<QueryFilters>(restoreFilters);
+  const [filters, setFilters] = useState<QueryFilters>(() => restoreFilters());
+  const [releasePinned, setReleasePinned] = useState(false);
+
+  const scopeKey = session === null ? null : filtersStorageKey(session.scope);
 
   useEffect(() => {
+    if (session === null) return;
+    setFilters(restoreFilters(session.scope));
+    setReleasePinned(false);
+  }, [session]);
+
+  useEffect(() => {
+    if (scopeKey === null) return;
     try {
       const { newRelease, baselineRelease, fromMs, toMs } = filters;
-      localStorage.setItem(FILTERS_KEY, JSON.stringify({ newRelease, baselineRelease, fromMs, toMs }));
+      localStorage.setItem(scopeKey, JSON.stringify({ newRelease, baselineRelease, fromMs, toMs }));
     } catch {
       // Storage may be unavailable (private mode); persistence is best-effort.
     }
-  }, [filters]);
+  }, [filters, scopeKey]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, [dark]);
 
   const setDark: Dispatch<SetStateAction<boolean>> = useCallback((next) => {
     setDarkState((current) => {
@@ -101,8 +126,9 @@ export default function App() {
     void restoreSession()
       .then((restored) => { if (active) setSession(restored); })
       .catch((caught: unknown) => {
-        if (!active || !(caught instanceof ApiFailure) || caught.status === 401) return;
-        setLoginMessage("无法恢复短时会话，请重新登录。");
+        if (!active) return;
+        if (caught instanceof ApiFailure && caught.status === 401) return;
+        setLoginMessage("无法恢复短时会话，请检查网络或重新登录。");
       })
       .finally(() => { if (active) setSessionLoading(false); });
     return () => { active = false; };
@@ -137,11 +163,13 @@ export default function App() {
     session,
     filters,
     setFilters,
+    releasePinned,
+    setReleasePinned,
     dark,
     setDark,
     handleFailure,
     logout: endSession,
-  }), [dark, endSession, filters, handleFailure, session, setDark]);
+  }), [dark, endSession, filters, handleFailure, releasePinned, session, setDark]);
 
   if (sessionLoading) return <main className="boot-screen" data-theme={dark ? "dark" : "light"} role="status">正在恢复短时会话…</main>;
   if (context === null) {

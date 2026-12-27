@@ -1,5 +1,5 @@
 import { canInvestigate } from "../../permissions";
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Braces, FileLock2, ShieldCheck } from "lucide-react";
 import { Link, useOutletContext, useParams } from "react-router-dom";
 
@@ -22,27 +22,34 @@ export function EventDetailPage() {
   const [rawError, setRawError] = useState<string | null>(null);
   const [purpose, setPurpose] = useState("incident_diagnosis");
   const [reason, setReason] = useState("");
+  const controllerRef = useRef<AbortController | null>(null);
   const begin = useRequestGuard();
   const beginRaw = useRequestGuard();
 
   const load = useCallback(async () => {
     if (!canInvestigate(session.role)) return;
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const current = begin();
     beginRaw();
     setMetadata(null); setRaw(null); setRawError(null); setRawLoading(false);
     setLoading(true);
     setError(null);
     try {
-      const result = await getEventMetadata(eventId);
+      const result = await getEventMetadata(eventId, controller.signal);
       if (current()) setMetadata(result);
     } catch (caught) {
-      if (current()) setError(handleFailure(caught, "事件元数据查询失败"));
+      if (!controller.signal.aborted && current()) setError(handleFailure(caught, "事件元数据查询失败"));
     } finally {
       if (current()) setLoading(false);
     }
   }, [begin, beginRaw, eventId, handleFailure, session.role]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { controllerRef.current?.abort(); };
+  }, [load]);
 
   async function requestRaw(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -79,7 +86,7 @@ export function EventDetailPage() {
     ["设备型号", item.deviceModel ?? "未提供"],
     ["OS 版本", item.osVersion ?? "未提供"],
     ["事件 ID", item.eventId],
-    ["Trace", item.traceId === null ? "未声明" : <Link key="trace" to={`${appPath}/traces/${encodeURIComponent(item.traceId)}`}>{item.traceId.slice(0, 12)}…</Link>],
+    ["Trace", item.traceId === null ? "未声明" : <Link key="trace" to={`${appPath}/traces/${encodeURIComponent(item.traceId)}`} state={{ traceContext: { releaseVersion: item.appVersion, occurrenceTimestampMs: item.occurrenceTimestampMs } }}>{item.traceId.slice(0, 12)}…</Link>],
     ["Span", item.spanId ?? "未声明"],
     ["发生时间", formatDateTime(item.occurrenceTimestampMs)],
     ["接收时间", formatDateTime(item.receivedAt)],

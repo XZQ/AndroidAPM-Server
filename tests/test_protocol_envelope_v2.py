@@ -160,3 +160,39 @@ def test_extreme_int64_timestamp_is_a_non_retryable_validation_error() -> None:
         decode_envelope_v2(message.SerializeToString(), max_events=32)
     assert caught.value.status_code == 422
     assert caught.value.retryable is False
+
+
+def test_typed_scalar_errors_do_not_echo_untrusted_values() -> None:
+    for field_name, bad_type, bad_value in (
+        ("doubleValue", None, "SECRET_FLOAT_TOKEN"),
+        ("intValue", None, "SECRET_INT_TOKEN"),
+        ("intValue", "SECRET_DISCRIMINATOR", "1"),
+    ):
+        message = envelope()
+        typed = message.events[0].typed_fields[field_name]
+        if bad_type is not None:
+            typed.type = bad_type
+        typed.value = bad_value
+        with pytest.raises(ApiError) as caught:
+            decode_envelope_v2(message.SerializeToString(), max_events=32)
+        assert caught.value.status_code == 422
+        assert bad_value not in caught.value.message
+        if bad_type is not None:
+            assert bad_type not in caught.value.message
+
+
+@pytest.mark.parametrize(
+    ("field_name", "bad_value"),
+    [
+        ("doubleValue", " 1.5"),
+        ("doubleValue", "1_000.5"),
+        ("doubleValue", "+1.5"),
+        ("floatValue", "1e300"),
+    ],
+)
+def test_rejects_noncanonical_and_out_of_range_floats(field_name: str, bad_value: str) -> None:
+    message = envelope()
+    message.events[0].typed_fields[field_name].value = bad_value
+    with pytest.raises(ApiError) as caught:
+        decode_envelope_v2(message.SerializeToString(), max_events=32)
+    assert caught.value.status_code == 422

@@ -91,3 +91,17 @@ def test_crlf_delimiters_and_single_trailing_newline_are_tolerated() -> None:
     events = decode_line_batch(f"{BASE_LINE}\r\n{second}\r\n".encode(), max_events=32)
     assert [event.event_id for event in events] == ["event-1", "event-2"]
     assert events[0].thread_name == "main"
+
+
+def test_duplicate_keys_do_not_echo_untrusted_key_text() -> None:
+    body = BASE_LINE + "|SECRET_TOP_KEY=1|SECRET_TOP_KEY=2"
+    with pytest.raises(ApiError) as caught:
+        decode_line_batch(body.encode(), max_events=1)
+    assert caught.value.status_code == 422
+    assert "SECRET_TOP_KEY" not in caught.value.message
+
+    body_map = BASE_LINE + "|fields=SECRET_MAP_KEY=1,SECRET_MAP_KEY=2"
+    with pytest.raises(ApiError) as caught_map:
+        decode_line_batch(body_map.encode(), max_events=1)
+    assert caught_map.value.status_code == 422
+    assert "SECRET_MAP_KEY" not in caught_map.value.message
