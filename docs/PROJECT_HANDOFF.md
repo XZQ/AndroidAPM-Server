@@ -1,14 +1,24 @@
 # AndroidAPM-Server 项目交接
 
-> 当前基线：2026-12-27，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+> 当前基线：2026-12-29，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
 
-## 2026-12-27 全仓审计与综合修复（迁移 head `20261227_0013`，本地已验证，尚未部署）
+## 2026-12-29 首尔发布（`0fd0d2e`，迁移 `20261227_0013`）
+
+- **发布目标**：`main` HEAD `0fd0d2e`（新历史；[CI #58](https://github.com/XZQ/AndroidAPM-Server/actions/runs/52072009880) success，2m 49s），此前线上为 `9950f07` 的内容（新历史 `82fb9c5`，迁移 `20261219_0012`）。本机 HEAD、`origin/main`、`git ls-remote` 三者一致，工作区干净。
+- **迁移**：`20261219_0012 → 20261227_0013` 成功；4 个冗余索引已删、0012 三索引仍有效、两条告警 FK 名已对齐、`alembic check` 返回 `No new upgrade operations detected.`，inbox 19864 pending 不变。`compose run` **不带** `--build`（override 固定 `image: seoul-staging`），先把活动标签指向候选镜像，迁移后复核活动标签未被覆盖。
+- **镜像与容器**：`androidapm-server:release-0fd0d2e` = `sha256:9e22f8a6a6fb…`，OCI revision `0fd0d2eef9…`，运行用户 `10001:10001`；四个应用容器全部该镜像、0 重启、healthy；PostgreSQL 未重建、Caddy 未重启。前端产物 `index-C14tomIf.js` / `index-DQ_b-un-.css`，新卷 `androidapm-web-dist-0fd0d2e`。
+- **回滚点与备份**：`androidapm-server:rollback-before-0fd0d2e`（= `1661f6df3a9a`）、`androidapm-public-trial-gateway-before-0fd0d2e` 停止保留、旧目录 `releases/9950f07-src` 未动；`/opt/androidapm/backups/androidapm-pre-0fd0d2e-20261229T000025Z.dump`（5,223,150 字节，SHA-256 `a4370b5cdd1241915baac5bcfd7b11c1847332d04e1d00c5047086a02b3abc20`，已拉回本机 `.local/backups/` 且哈希一致），非恢复演练。
+- **配置零变更**：继承 `9950f07-src/compose.seoul.yaml`；两处合成有效配置门禁（含本轮新增校验项）通过；`shared/.env.seoul`、`trials/gateway.env`、Caddy、凭据、导出/符号化/Metrics/Traces 开关未动。
+- **验收**：分阶段脚本 `.local/deploy/20-clone-gate` … `24-verify`（含 `.out`）各自成功；`24-verify.sh` **48 项全绿**后原子切换 `current -> releases/0fd0d2e-src`。首轮断言 `string_agg(..., ORDER BY 1)` 排序误报 1 项 FAIL，修正为 `ORDER BY conname` 后重跑全绿，非线上故障。
+- **不在本次范围**：真机 E2E 回归、OTLP 导出验收、主机安全事件、PITR。线上运行事实以 `docs/13-云端运行环境.md` 第 0 节为准。
+
+## 2026-12-27 全仓审计与综合修复（迁移 head `20261227_0013`，2026-12-29 已部署）
 
 - **数据库与迁移（十三版 `20261227_0013`）**：新增 append-only 迁移移除 4 个冗余 `inbox_events` 索引（`ix_inbox_retention`、`ix_inbox_tenant_received`、`ix_inbox_query_release`、`ix_inbox_incident_fingerprint`），并在 PostgreSQL 上原位重命名 `0008` 未命名的两条告警外键约束以对齐 `Base.metadata`；CI PostgreSQL 迁移阶段新增 `alembic check`。
 - **后端数据面与可靠性**：`insert_batch` 与 `enqueue_symbolization_jobs` 按块插入避免 PG 32,767 绑定参数上限并跳过已校验重复行；`requeue_matching_missing_jobs` 逐页就地更新且不拉大字段；修复终态预检查符号化指标标签、制品上传异常清理 TOCTOU 竞态与 Windows `_win_longpath`、422 原始输入回显与严格浮点校验、`BoundedHashVerifier` lifespan 重启与异步 dummy hash、远程配置时区比较与弱 ETag 304、Uvicorn 日志级别、`refresh_inbox_metrics` 索引拆分、会话密钥轮换下宿主接线 `UNAVAILABLE`、审计/保留/设置/Trace 索引与扫描上限、Worker 批量更新与单次多信号投影、1 MiB 制品落盘缓冲及 CLI/API 统一审计动作（`credential.create` / `config.publish`）。
 - **Web 控制台**：时间窗恢复按时长重新锚定并按 scope 隔离存储；修复 HTTP/2 空 `statusText`、全部核心查询 `AbortSignal` 取消、避免过滤变更整页重建、`SettingsPage` 503 降级与写后刷新失败保留一次性密钥、`AlertsPage` 复选框/负阈值/失效渠道/行内启停同步、`PerformancePage` 基线类别 `StateBadge` 与表单隔离、`IssueDetailPage` L0/L1 解耦与 `NO_DATA` 防多余审计、`ExplorePage` 游标重试、`OverviewPage` 手动选版本与 Native Crash 趋势、跨版本 Trace 跳转与中文状态标签、移动端抽屉可访问性，删除冲突残留 `.tsbuildinfo`。
 - **部署、脚本与文档**：`Dockerfile` 预建 `10001:10001` 制品卷目录、优化层缓存并用 `--mount=from=uv` 移除运行态 `uv`；完善 `.dockerignore`、`compose.production.yaml`/`.env.production.example` 的 `FORWARDED_ALLOW_IPS`、`check_production_config.py`（回环 IP 与 opt-in OTLP Metrics/Traces 端点）、`check_secrets.py`（补齐 `SIGNOZ_API_KEY`/`APM_OTLP_HEADERS_JSON`/`APM_NOTIFICATION_CHANNELS_JSON`）、独立脚本退出释放引擎、`verify_docs.py` 纳入 `README.md` head 校验、统一文档监控域/必需文档计数/Trace 路由说明，移除无用 `scripts/__init__.py`。
-- **本机验证（2026-12-27）**：`uv run ruff check .`、`uv run mypy src`、`uv run pytest -q`（SQLite 兼容与迁移全套，含 `20261227_0013` 往返与 `alembic check`）、`verify_docs.py`（16 份文档）、`check_secrets.py`、`pnpm --dir web run lint/typecheck/test/build`、`git diff --check` 全绿；PostgreSQL 集成与容器构建待远端 CI 验证，首尔线上仍运行 `9950f07`（迁移 `20261219_0012`）。
+- **本机验证（2026-12-27）**：`uv run ruff check .`、`uv run mypy src`、`uv run pytest -q`（SQLite 兼容与迁移全套，含 `20261227_0013` 往返与 `alembic check`）、`verify_docs.py`（16 份文档）、`check_secrets.py`、`pnpm --dir web run lint/typecheck/test/build`、`git diff --check` 全绿；远端 CI #58 success（含 PostgreSQL 迁移与 `alembic check`、容器资产校验），并已于 2026-12-29 部署至首尔（见上文 2026-12-29 条目）。
 
 ## 2026-12-20 提交说明规范化（历史改写：仅提交说明，代码树不变，线上不受影响）
 
