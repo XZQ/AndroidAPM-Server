@@ -40,7 +40,7 @@ export interface MetricResult {
   reason: string | null;
 }
 
-export interface ReleaseMetrics {
+interface ReleaseMetrics {
   javaCrashEvents: MetricResult;
   nativeCrashEvents: MetricResult;
   nativeTombstoneEvents: MetricResult;
@@ -55,7 +55,7 @@ export interface ReleaseMetrics {
   anrFreeSessions: MetricResult;
 }
 
-export interface ReleaseSlice {
+interface ReleaseSlice {
   releaseVersion: string;
   state: QueryState;
   declaredSampleCount: number;
@@ -83,7 +83,7 @@ export interface ReleaseHealth {
   trend: ReleaseTrendPoint[];
 }
 
-export interface ReleaseTrendPoint {
+interface ReleaseTrendPoint {
   bucketStartMs: number;
   bucketEndMs: number;
   newJavaCrashEvents: number | null;
@@ -98,7 +98,7 @@ export interface ReleaseTrendPoint {
   baselineState: QueryState;
 }
 
-export interface FingerprintItem {
+interface FingerprintItem {
   fingerprint: string;
   eventFamily: string;
   eventCount: number;
@@ -119,7 +119,7 @@ export interface Fingerprints {
   items: FingerprintItem[];
 }
 
-export interface ReleaseSummaryItem {
+interface ReleaseSummaryItem {
   releaseVersion: string;
   eventCount: number;
 }
@@ -131,7 +131,7 @@ export interface ReleaseList {
   items: ReleaseSummaryItem[];
 }
 
-export interface IssueDistributionItem {
+interface IssueDistributionItem {
   label: string;
   eventCount: number;
   affectedInstallationCount: number | null;
@@ -151,7 +151,7 @@ export interface IssueDistribution {
   } | null;
 }
 
-export interface IssueTrendPoint {
+interface IssueTrendPoint {
   bucketStartMs: number;
   bucketEndMs: number;
   eventCount: number | null;
@@ -199,7 +199,7 @@ export interface DataQuality {
   hostIntegrationCoverage: MetricResult;
 }
 
-export interface HostIntegrationSummary {
+interface HostIntegrationSummary {
   point: string;
   label: string;
   state: QueryState;
@@ -212,7 +212,7 @@ export interface HostIntegrationSummary {
   stateCounts: Record<string, number>;
 }
 
-export interface SymbolizationSummary {
+interface SymbolizationSummary {
   status: string;
   fingerprint: string | null;
   toolName: string | null;
@@ -279,7 +279,7 @@ export interface RawEvent {
 
 export type ReleaseDecisionValue = "continue" | "pause" | "rollback";
 
-export interface ReleaseEvidence {
+interface ReleaseEvidence {
   releaseState: string;
   baselineState: string | null;
   javaCrashEvents: number | null;

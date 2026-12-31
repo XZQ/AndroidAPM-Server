@@ -1,20 +1,20 @@
 import type { EventSummary, QueryScope, QueryState, QueryWindow } from "./types";
 
-export interface Observation {
+interface Observation {
   state: QueryState; sampleCount: number; eventCount: number; missingCount: number;
   invalidCount: number; unavailableCount: number; coverage: number | null;
   mean: number | null; minimum: number | null; maximum: number | null;
   p50: number | null; p75: number | null; p95: number | null;
 }
-export interface PerformanceMetric {
+interface PerformanceMetric {
   id: string; module: string; name: string; field: string; label: string; unit: string;
   current: Observation; baseline: Observation; p95Delta: number | null;
 }
-export interface CategoryObservation {
+interface CategoryObservation {
   state: QueryState; eventCount: number; availableCount: number; missingCount: number;
   invalidCount: number; unknownCount: number; expiredCount: number; counts: Record<string, number>;
 }
-export interface WeightedFps {
+interface WeightedFps {
   state: QueryState; value: number | null; sampleCount: number; eventCount: number;
   totalWindowMs: number | null; missingCount: number; invalidCount: number;
   unavailableCount: number; coverage: number | null;
@@ -65,7 +65,7 @@ export interface AuditEntry {
   id: number; action: string; actor: string; objectType: string; objectId: string | null;
   result: string; createdAt: string; requestId: string | null;
 }
-export interface TraceSummary {
+interface TraceSummary {
   traceId: string; spanCount: number; errorSpanCount: number; durationMs: number | null;
   firstSeenMs: number; lastSeenMs: number; timingAvailableCount: number; orphanCount: number;
   invalidRelationCount: number; lateCount: number; coverageState: string; state: QueryState;
