@@ -234,10 +234,7 @@ async def export_once(
         else:
             # Preserve a permanent signal failure code instead of letting a transient retry
             # error on another signal overwrite the dead-letter cause.
-            if not retryable:
-                error = permanent_errors.get(event.id) or retryable_errors.get(event.id)
-            else:
-                error = permanent_errors.get(event.id) or retryable_errors.get(event.id)
+            error = permanent_errors.get(event.id) or retryable_errors.get(event.id)
             if error is None:
                 error = ExportResult(
                     False,
@@ -245,8 +242,6 @@ async def export_once(
                     event.last_error_code or "otlp_signal_failed",
                     event.last_error_message or "A required OTLP signal was not delivered",
                 )
-            elif retryable and event.id in retryable_errors and event.id not in permanent_errors:
-                error = retryable_errors[event.id]
             retry_after = (
                 retryable_errors[event.id].retry_after_seconds
                 if retryable and event.id in retryable_errors

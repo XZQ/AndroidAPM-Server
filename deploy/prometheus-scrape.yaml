@@ -8,7 +8,7 @@ scrape_configs:
     static_configs:
       - targets: [worker:9101]
   # Optional: symbolizer is behind the compose `symbolization` profile and disabled by default.
-  # Uncomment or enable this scrape job only when `--profile symbolization` is active.
+  # Keep this job only when `--profile symbolization` is active; otherwise the target does not exist.
   - job_name: androidapm-symbolizer
     static_configs:
       - targets: [symbolizer:9102]

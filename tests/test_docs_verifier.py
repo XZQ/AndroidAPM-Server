@@ -20,6 +20,7 @@ def test_markdown_scan_prunes_private_trees_but_checks_nested_docs(tmp_path: Pat
         "docs/adr",
         ".git/backup",
         ".local",
+        ".pytest_tmp/audit-verify",
         ".venv",
         ".workbuddy-ai",
         "web/node_modules",

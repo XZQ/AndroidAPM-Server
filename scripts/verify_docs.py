@@ -28,8 +28,10 @@ REQUIRED_DOCS = (
     "PROJECT_HANDOFF.md",
 )
 MARKDOWN_LINK = re.compile(r"\[[^]]+]\(([^)]+)\)")
+# Keep in sync with .gitignore: pytest --basetemp leaves markdown fixtures under
+# .pytest_tmp/, which would otherwise fail the link scan after a local test run.
 IGNORED_MARKDOWN_DIRS = frozenset(
-    {".git", ".local", ".venv", ".workbuddy", ".workbuddy-ai", "node_modules"}
+    {".git", ".local", ".pytest_tmp", ".venv", ".workbuddy", ".workbuddy-ai", "node_modules"}
 )
 # Additive server-side occurrence fields are intentionally absent from older SDKs.
 # No existing field, scalar type, number or repetition may change.

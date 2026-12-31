@@ -6,6 +6,8 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 
 ## Read order
 
+Current contract counts and verification evidence live in `docs/12-统计契约与口径.md` and `docs/PROJECT_HANDOFF.md`; read the newest handoff entry before relying on any dated baseline below.
+
 1. `docs/00-总体规划.md`
 2. `docs/01-总体架构.md`
 3. `docs/02-SDK-Collector协议.md`
@@ -24,6 +26,8 @@ This is the repository-local handoff entry for AndroidAPM-Server. Source code, m
 15. `docs/adr/0007-同源Web控制台与短时会话.md`
 16. `docs/adr/0008-保留策略与容量准入.md`
 17. `docs/adr/0009-符号化Issue指纹与旧链接.md`
+18. `docs/12-统计契约与口径.md` 和 `docs/PROJECT_HANDOFF.md`（当前契约口径与验证证据）
+19. `docs/adr/0010-本地性能告警与管理面.md` 和 `docs/adr/0011-运行会话统计与多信号导出.md`
 
 ## Current verified baseline
 

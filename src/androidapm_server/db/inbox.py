@@ -28,7 +28,7 @@ from androidapm_server.identity import InstallationHmacKeyRing
 from androidapm_server.normalization import NormalizationResult, normalize_event
 
 # Keep each multi-row INSERT well below PostgreSQL/asyncpg's 32,767 bind-parameter limit
-# (39 bound parameters per InboxEvent row -> 9,750 params per 250-row chunk).
+# (34 bound parameters per InboxEvent row -> 8,500 params per 250-row chunk).
 INSERT_BATCH_CHUNK_SIZE = 250
 
 
