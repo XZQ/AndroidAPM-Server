@@ -1,6 +1,18 @@
 # AndroidAPM-Server 项目交接
 
-> 当前基线：2026-12-29，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+> 当前基线：2027-01-01，服务端唯一分支 `main`。本文区分“本机已验证”“公网只读已验证”和“需要外部环境验证”，历史条目保留当时事实。
+
+## 2027-01-01 首尔发布（`15679d7`，无新迁移）
+
+- **发布目标**：`main` HEAD `15679d7`（`15679d71b67f4b0a6053e9c0d9a639ccf0f73963`），上版线上为 `0fd0d2e`（迁移 `20261227_0013`）。本机 HEAD、`origin/main`、`git ls-remote` 三者一致，工作区干净。本轮 `0fd0d2e..15679d7` 为三个提交、14 文件 / +69 / −31：`ba8d4a4`（12-29 部署记录）、`a7f8fc2`（文档快照注记/AGENTS read order/Prometheus 注释/`verify_docs.py` 忽略 `.pytest_tmp`/`worker.py` 导出分支简化/`inbox.py` 绑定参数注释更正）、`15679d7`（`.env.example` 防呆注释、待建设清单快照声明、前端 15 个冗余 `export interface` 清理）。无协议、schema、配置或构建契约变化；前端产物哈希不变。
+- **CI 前提偏差**：远端 [CI #61](https://github.com/XZQ/AndroidAPM-Server/actions/runs/52904996177) 对 `15679d7` 的 push 结论为 failure，仅失败于 Step 15「Validate container assets」，其余 14 步（含 PostgreSQL 迁移往返/`alembic check`、覆盖率测试）全 success；同 SHA 的 TLS monitor #55 与上一提交 `a7f8fc2` 的 [CI #60](https://github.com/XZQ/AndroidAPM-Server/actions/runs/52870551063) 均 success。服务器侧以等价命令逐条复现该步骤三条命令全部通过，且本轮改动不涉及 `Dockerfile`/`compose*.yaml`，判定 runner 侧瞬时故障；未认证日志下载受 API 速率限制，Annotations 仅 `Process completed with exit code 1.`。**如需严格满足「CI 已通过的完整 SHA」，应重跑 CI #61 的失败 job。**
+- **本机门禁（发布前）**：Ruff、mypy 66 files、pytest 671 passed / 2 skipped、verify_docs 16 文档、check_secrets、`git diff --check`、前端 lint/typecheck/40 tests/build 全绿；产物 `index-C14tomIf.js` / `index-DQ_b-un-.css` 与线上一致。
+- **镜像与容器**：`androidapm-server:release-15679d7` = `sha256:6001b3b1e884…`，OCI revision `15679d71b67f…`，运行用户 `10001:10001`；四个应用容器全部该镜像、0 重启、healthy；PostgreSQL 未重建、Caddy 未重启。新前端卷 `androidapm-web-dist-15679d7`。
+- **无迁移**：候选与线上 alembic head 均为 `20261227_0013`；0013 删除的四索引仍不存在、0012 三索引有效、告警 FK 名对齐、`alembic check` 无漂移，inbox 19864 pending 不变。
+- **回滚点与备份**：`androidapm-server:rollback-before-15679d7`（= `9e22f8a6a6fb`）、`androidapm-public-trial-gateway-before-15679d7` 停止保留、旧目录 `releases/0fd0d2e-src` 未动；`/opt/androidapm/backups/androidapm-pre-15679d7-20261231T164824Z.dump`（5,221,830 字节，SHA-256 `a7affaaeeea57e863e2fe13d6c8a1d1afc0c1ab81b1932c1cc68f4dc4695eed9`，已拉回本机 `.local/backups/` 且哈希一致），非恢复演练。应用回滚无需降级数据库。
+- **配置零变更**：继承 `0fd0d2e-src/compose.seoul.yaml`；两处合成有效配置门禁通过；`shared/.env.seoul`、`trials/gateway.env`、Caddy、凭据、导出/符号化/Metrics/Traces 开关未动。
+- **验收**：分阶段脚本 `.local/deploy/30-clone-gate` … `34-verify`（含 `.out`）各自成功；`34-verify.sh` **48 项全绿**（四容器镜像/revision/0 重启/非 root、回滚点与备份、迁移 head/索引/FK/`alembic check`、staging 与 Secure Cookie/导出关闭、内部与公网健康、HSTS 与无 upstream `Server` 头、前端资源 200、200/401/404 边界、证书 `notAfter 2027-01-04 23:52:57 UTC`、启动日志无异常）后原子切换 `current -> releases/15679d7-src`。
+- **不在本次范围**：真机 E2E 回归、OTLP 导出验收、主机安全事件、PITR、CI #61 失败 job 重跑。线上运行事实以 `docs/13-云端运行环境.md` 第 0 节为准。
 
 ## 2026-12-29 首尔发布（`0fd0d2e`，迁移 `20261227_0013`）
 

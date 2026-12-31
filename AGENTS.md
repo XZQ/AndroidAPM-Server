@@ -66,6 +66,8 @@ Current contract counts and verification evidence live in `docs/12-统计契约�
 
 2026-12-29 现状（覆盖上文）：唯一分支 `main` HEAD `0fd0d2e`（2026-12-27 全仓审计轮，CI #58 success）；**已部署至首尔 staging**（`current -> releases/0fd0d2e-src`，四容器统一 `sha256:9e22f8a6a6fb…` / OCI rev `0fd0d2eef9…`，非 root `10001:10001`，0 重启）。迁移 head `20261227_0013`（十三版：删 4 个冗余 inbox 索引、对齐 PostgreSQL 告警 FK 名、CI 纳入 `alembic check`）；`compose run` 不带 `--build` 以保留活动标签；部署配置零变更，发布前备份 `androidapm-pre-0fd0d2e-20261229T000025Z.dump`、回滚点 `rollback-before-0fd0d2e` / `...-before-0fd0d2e` 旧公网容器均保留，48 项验收全绿。前端产物 `index-C14tomIf.js` / `index-DQ_b-un-.css`。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2026-12-29 条目与 `docs/13-云端运行环境.md` 第 0 节为准。
 
+2027-01-01 现状（覆盖上文）：唯一分支 `main` HEAD `15679d7`；**已部署至首尔 staging**（`current -> releases/15679d7-src`，四容器统一 `sha256:6001b3b1e884…` / OCI rev `15679d71b67f…`，非 root `10001:10001`，0 重启）。**无新迁移**，head 仍 `20261227_0013`；部署配置零变更，发布前备份 `androidapm-pre-15679d7-20261231T164824Z.dump`、回滚点 `rollback-before-15679d7` / `...-before-15679d7` 旧公网容器均保留，48 项验收全绿。前端产物仍 `index-C14tomIf.js` / `index-DQ_b-un-.css`（本轮仅移除冗余类型 `export`）。**注意**：该 SHA 的 push [CI #61](https://github.com/XZQ/AndroidAPM-Server/actions/runs/52904996177) 仅失败于 Step 15「Validate container assets」，其余 14 步全 success，服务器侧等价命令实证通过；如需严格满足「CI 已通过的完整 SHA」应重跑该 job。当前验证以 `docs/PROJECT_HANDOFF.md` 的 2027-01-01 条目与 `docs/13-云端运行环境.md` 第 0 节为准。
+
 ## Non-negotiable invariants
 
 - A `2xx` ingest response means the complete batch was durably committed to the inbox.
